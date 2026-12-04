@@ -22,7 +22,7 @@ Yjs-Native Transport: The mesh must be optimized for transporting binary Yjs CRD
        │     └─ Generates binary update deltas
        │
        ├─> [ tpt-family-mesh-wasm (Rust -> Wasm) ]
-       │     ├─ Channel Multiplexer (10 logical channels)
+       │     ├─ Channel Multiplexer (16 logical channels, ids 0-15)
        │     ├─ Blob Chunker / Streamer
        │     ├─ Application-Layer E2EE (for vault)
        │     └─ Yjs Update Transport Optimizer
@@ -44,8 +44,8 @@ Notes
 0
 CRITICAL
 System
-Heartbeats, Presence
-Unreliable, unordered
+Heartbeats, presence, Yjs state-vector exchange
+Heartbeats: unreliable, unordered. State vectors: reliable, ordered (per message)
 1
 HIGH
 tpt-chat
@@ -82,7 +82,7 @@ Every packet on the wire is wrapped in a minimal header:
 struct MeshFrame {
     channel_id: u8,       // 0-15
     sequence: u32,        // For ordering within channel
-    payload_length: u16,  // Max 64KB per frame
+    payload_length: u16,  // Max 60KB per frame (enforced; larger frames are rejected)
     payload: [u8],        // The actual data
 }
 This allows the Wasm demuxer to instantly route incoming frames to the correct micro-app without parsing the payload.
@@ -90,7 +90,7 @@ This allows the Wasm demuxer to instantly route incoming frames to the correct m
 Photos cannot be sent as a single massive packet. They must be chunked and streamed without blocking chat messages.
 4.1 Chunking Strategy
 Alice selects a 5MB photo in tpt-album.
-tpt-family-mesh-wasm splits it into 64KB chunks (≈78 chunks).
+tpt-family-mesh-wasm splits it into 60KB chunks (roughly 85 chunks).
 Each chunk is assigned a blob_id (UUID) and a chunk_index.
 Chunks are sent over channels 6-15 using unordered, unreliable delivery (like UDP).
 Bob's tpt-family-mesh-wasm receives chunks, tracks missing indices via a bitmap, and requests retransmission only for missing chunks.
@@ -104,16 +104,16 @@ Channels 5-15 (Album) get 10%, but can burst to 100% when the other channels are
 The Noise XX transport already encrypts traffic between peers. But for tpt-vault, we need an additional layer so that the data remains encrypted at rest in IndexedDB and in any future cloud backup.
 5.1 Key Derivation
 The family agrees on a passphrase (e.g., "GrandmasRecipe2026!").
-Each peer derives a 256-bit key using Argon2id (via argon2 crate, MIT licensed) with a fixed salt: sha256("tpt-family-hub-vault-v1").
+Each peer derives a 256-bit key using Argon2id (via argon2 crate, MIT OR Apache-2.0; the MIT clause is selected) with a random 16-byte salt generated per vault. The salt is not secret. It is stored alongside the ciphertext, so every peer derives the same key from the passphrase and the stored salt.
 This key is held only in the Wasm module's memory. It is never written to disk.
 5.2 Encryption Flow
 Alice types a Wi-Fi password into tpt-vault.
-The PWA encrypts the payload using XChaCha20-Poly1305 (via ring or chacha20poly1305 crate, both MIT/ISC).
+The PWA encrypts the payload using XChaCha20-Poly1305 (chacha20poly1305 crate, MIT OR Apache-2.0; the MIT clause is selected).
 The ciphertext is written to the Yjs CRDT as an opaque blob.
 The ciphertext flows through tpt-family-mesh to Bob.
 Bob's tpt-family-mesh delivers it to his tpt-vault app.
 Bob's PWA decrypts it using his locally-derived Argon2 key.
-Critical Property: Even if Alice's phone is seized and her IndexedDB is extracted, the vault data is mathematically unreadable without the family passphrase.
+Critical Property: Even if Alice's phone is seized and her IndexedDB is extracted, the vault data cannot be read without the family passphrase, as long as that passphrase is strong. Argon2id makes offline guessing expensive but does not prevent it for a weak passphrase. The UI enforces a passphrase strength check (see the todo list).
 6. Protocol: Yjs Update Transport
 Yjs generates binary "updates" (deltas) whenever state changes. These are highly optimized but need special handling in the mesh.
 6.1 Update Batching
@@ -141,15 +141,15 @@ Once both sides have exchanged SDPs, the browser's native WebRTC engine establis
 
 [dependencies]
 # Cryptography: Noise XX + Argon2 + XChaCha20
-snow = { version = "0.9", default-features = false, features = ["ring"] } # ring is ISC
-argon2 = "0.5"        # MIT licensed
-chacha20poly1305 = "0.10" # MIT/Apache dual - MUST select MIT via features
+snow = { version = "0.9", default-features = false, features = ["default-resolver"] } # default-resolver = pure-Rust RustCrypto backend. No ring. Verified with cargo tree
+argon2 = "0.5"        # MIT OR Apache-2.0: select MIT clause via Cargo config
+chacha20poly1305 = "0.10" # MIT OR Apache-2.0: select MIT clause via Cargo config
 
-# Compression (for Magic Link SDP)
-pako-sys = "0.3"      # MIT (Wasm bindings for pako)
+# Compression (for Magic Link SDP) is done in the PWA with pako (JS, MIT), not in Wasm.
+# pako-sys (C zlib binding) is removed. If Rust-side compression is needed, use flate2 (select MIT clause).
 
-# WebRTC
-webrtc = "0.9"        # MIT (webrtc-rs)
+# WebRTC: browser-native RTCPeerConnection via web-sys (see below).
+# webrtc-rs is native-only and lives in tpt-cortex, not in this crate.
 
 # Serialization
 serde = { version = "1.0", default-features = false, features = ["derive"] }

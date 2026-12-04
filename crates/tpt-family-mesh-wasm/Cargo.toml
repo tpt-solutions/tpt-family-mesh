@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "tpt-family-mesh-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "wasm-bindgen wrapper around tpt-family-mesh-core"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tpt-family-mesh-core = { path = "../tpt-family-mesh-core" }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

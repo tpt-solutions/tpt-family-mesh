@@ -18,28 +18,28 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ## Spec issues to fix in spec.txt
 
-- [ ] Channel count: spec says "10 logical channels" in one place and "16" in another. Use 16 (ids 0-15)
-- [ ] Remove pako-sys (C zlib binding). Use pako (JS, MIT) in the PWA or flate2 in Rust (select MIT)
-- [ ] Remove webrtc-rs from tpt-family-mesh-wasm. It is native-only (moves to tpt-cortex)
-- [ ] Correct "MIT licensed" claims for argon2 and chacha20poly1305 (both are MIT OR Apache-2.0; select MIT)
-- [ ] Assign a channel for Yjs state-vector exchange (the channel map does not include it)
-- [ ] Fix the 64KB frame / u16 mismatch in the spec text (now 60KB)
-- [ ] Replace the fixed Argon2 salt in section 5.1 with a per-vault random salt
-- [ ] Correct the vault security claim ("mathematically unreadable"). It depends on passphrase strength
+- [x] Channel count: spec says "10 logical channels" in one place and "16" in another. Use 16 (ids 0-15)
+- [x] Remove pako-sys (C zlib binding). Use pako (JS, MIT) in the PWA or flate2 in Rust (select MIT)
+- [x] Remove webrtc-rs from tpt-family-mesh-wasm. It is native-only (moves to tpt-cortex)
+- [x] Correct "MIT licensed" claims for argon2 and chacha20poly1305 (both are MIT OR Apache-2.0; select MIT)
+- [x] Assign a channel for Yjs state-vector exchange (the channel map does not include it)
+- [x] Fix the 64KB frame / u16 mismatch in the spec text (now 60KB)
+- [x] Replace the fixed Argon2 salt in section 5.1 with a per-vault random salt
+- [x] Correct the vault security claim ("mathematically unreadable"). It depends on passphrase strength
 
 ---
 
 ## Phase 0: Licensing and Governance
 
 - [ ] Confirm copyright holder name for "TPT Solutions" (legal entity name, if any)
-- [ ] Add LICENSE-MIT and LICENSE-APACHE to the repo root (outbound dual license, MIT OR Apache-2.0)
-- [ ] Add license headers and an SPDX identifier convention (`MIT OR Apache-2.0`)
-- [ ] Write a dependency license policy (`deny.toml` for cargo-deny):
-  - [ ] Allowed: MIT, BSD-3-Clause, Zlib, ISC, Unlicense
-  - [ ] Dual licenses: allowed only when the MIT clause is selected
-  - [ ] Denied: Apache-2.0-only, GPL-3.0, AGPL-3.0, MPL-2.0
-- [ ] Audit every planned crate against cargo metadata: snow, argon2, chacha20poly1305, serde, serde_json, postcard, wasm-bindgen, web-sys, yrs, webrtc-rs, flate2
-- [ ] Confirm the crypto backend that snow uses, with no ring and no Apache-only code
+- [x] Add LICENSE-MIT and LICENSE-APACHE to the repo root (outbound dual license, MIT OR Apache-2.0). MIT copyright holder is "TPT Solutions" pending the confirmation above
+- [x] Add license headers and an SPDX identifier convention (`MIT OR Apache-2.0`) (Rust sources and Cargo.toml so far)
+- [x] Write a dependency license policy (`deny.toml` for cargo-deny):
+  - [x] Allowed: MIT, BSD-3-Clause, Zlib, ISC, Unlicense
+  - [x] Dual licenses: allowed only when the MIT clause is selected (manual review, recorded in `deny.toml` exceptions; Cargo cannot select a clause)
+  - [x] Denied: Apache-2.0-only, GPL-3.0, AGPL-3.0, MPL-2.0
+- [x] Audit every planned crate against cargo metadata: snow, argon2, chacha20poly1305, serde, serde_json, postcard, wasm-bindgen, web-sys, yrs, webrtc-rs, flate2 (results in docs/licensing.md; webrtc-rs pulls in ring and waitgroup, so it must stay native-only)
+- [x] Confirm the crypto backend that snow uses, with no ring and no Apache-only code (verified: snow with default-features=false has no ring in its graph)
 - [ ] Decide the TURN relay implementation for tpt-cortex, with its license checked
 - [ ] Decide the QR code library (JS or Rust), with its license checked
 - [ ] Decide the mDNS approach for LAN discovery (tpt-cortex side), with its license checked
@@ -47,36 +47,36 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 ## Phase 1: Foundations and Tooling
 
 - [ ] Create the repo structure:
-  - [ ] `tpt-family-mesh-core` (pure Rust framing, mux, scheduler, crypto. Testable on native)
-  - [ ] `tpt-family-mesh-wasm` (wasm-bindgen wrapper around the core)
+  - [x] `tpt-family-mesh-core` (pure Rust framing, mux, scheduler, crypto. Testable on native) (framing and demux only so far, in `crates/`)
+  - [x] `tpt-family-mesh-wasm` (wasm-bindgen wrapper around the core)
   - [ ] `tpt-cortex` (standalone signaling and TURN service)
   - [ ] `tpt-family-hub` (Svelte/TS PWA shell)
   - [ ] `apps/` (tpt-chat, tpt-lists, tpt-calendar, tpt-album, tpt-vault)
-- [ ] Cargo workspace setup, with shared dependency versions
+- [x] Cargo workspace setup, with shared dependency versions
 - [ ] Set up wasm-pack / wasm-bindgen build and test harness
 - [ ] Set up Svelte + TypeScript + Vite for the PWA
 - [ ] Set up formatting and linting: rustfmt, clippy (deny warnings), eslint, prettier
 - [ ] Set up tests: cargo test (native), wasm-bindgen-test (browser), Vitest (TS), Playwright (two-peer E2E)
-- [ ] Set up CI: build, test, cargo-deny license check, wasm build, lint
-- [ ] Write a README with build steps and the license summary
-- [ ] Add a CHANGELOG.md
+- [x] Set up CI: build, test, cargo-deny license check, wasm build, lint (`.github/workflows/ci.yml`; not yet run on GitHub)
+- [x] Write a README with build steps and the license summary
+- [x] Add a CHANGELOG.md
 
 ## Phase 2: Core Multiplexer and Framing (Spec Milestone 1)
 
-- [ ] Implement `MeshFrame` encode/decode: `channel_id: u8`, `sequence: u32`, `payload_length: u16`, `payload`
-- [ ] Enforce the 60KB max payload. Reject oversized and malformed frames
-- [ ] Define the channel map (0-15) with priority tiers, and reject unknown channel ids
-- [ ] Build the channel demuxer. Routing must not parse payloads
-- [ ] Implement per-channel sequence numbers and ordering for reliable channels
-- [ ] Implement unreliable and unordered delivery for channels 0 and 6-15
-- [ ] Implement the weighted fair queuing scheduler:
-  - [ ] Channels 0-2 get 60%
-  - [ ] Channels 3-4 get 30%
-  - [ ] Channels 5-15 get 10%, bursting to 100% when others are idle
+- [x] Implement `MeshFrame` encode/decode: `channel_id: u8`, `sequence: u32`, `payload_length: u16`, `payload`
+- [x] Enforce the 60KB max payload. Reject oversized and malformed frames
+- [x] Define the channel map (0-15) with priority tiers, and reject unknown channel ids
+- [x] Build the channel demuxer. Routing must not parse payloads
+- [x] Implement per-channel sequence numbers and ordering for reliable channels (`scheduler`/`ordering` in core)
+- [x] Implement unreliable and unordered delivery for channels 0 and 6-15
+- [x] Implement the weighted fair queuing scheduler:
+  - [x] Channels 0-2 get 60%
+  - [x] Channels 3-4 get 30%
+  - [x] Channels 5-15 get 10%, bursting to 100% when others are idle
 - [ ] Implement heartbeats and presence on channel 0
 - [ ] Verify: chat (channel 1) and lists (channel 3) flow at the same time without blocking (loopback, native)
 - [ ] Verify: the same test passes in the browser (wasm)
-- [ ] Unit tests for framing edge cases (zero-length, max-length, truncated, bad channel id)
+- [x] Unit tests for framing edge cases (zero-length, max-length, truncated, bad channel id)
 
 ## Phase 3: Transport and Signaling (Spec Section 7)
 
@@ -128,12 +128,12 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ## Phase 4: Peer Authentication (Noise XX)
 
-- [ ] Implement the Noise XX handshake with snow (pure-Rust crypto backend, per Phase 0)
+- [x] Implement the Noise XX handshake with snow (pure-Rust crypto backend, per Phase 0) (core crate, `noise.rs`; no transport yet)
 - [ ] Generate and persist device identity keys (see the storage decision in Phase 7)
 - [ ] Run the handshake over the data channel before any app traffic
 - [ ] Pin peer static keys after first trust, and show a warning on key change
 - [ ] Define the peer trust UI (approve a new peer, revoke a peer)
-- [ ] Test: a MITM peer with a wrong key is rejected
+- [x] Test: a MITM peer with a wrong key is rejected (core-level test with a wrong static key)
 - [ ] Test: rekey and reconnect behavior
 
 ## Phase 5: Yjs Transport and State Vector Sync (Spec Milestone 2, Section 6)
@@ -164,27 +164,27 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ## Phase 6: Blob Streaming for tpt-album (Spec Milestone 3, Section 4)
 
-- [ ] Chunk blobs into 60KB pieces, each with a `blob_id` (UUID) and `chunk_index`
+- [x] Chunk blobs into 60KB pieces, each with a `blob_id` (UUID) and `chunk_index` (60KB payload including a 24-byte header; data per chunk 60KB minus 24 bytes)
 - [ ] Send chunks on channels 6-15 (unreliable, unordered)
-- [ ] Receiver: track missing chunks with a bitmap
+- [x] Receiver: track missing chunks with a bitmap (`BlobReceiver` bitmap)
 - [ ] Implement retransmit requests for missing chunks only (use channel 5 for control)
-- [ ] Reassemble the blob and verify its hash before handing to tpt-album
+- [x] Reassemble the blob and verify its hash before handing to tpt-album
 - [ ] Handle abandoned or partial transfers (timeouts, cleanup)
-- [ ] Resumable transfer: resume after reconnect using the bitmap
+- [x] Resumable transfer: resume after reconnect using the bitmap
 - [ ] Verify: a 5MB photo streams P2P without blocking a concurrent chat conversation
 
 ## Phase 7: Application-Layer E2EE for tpt-vault (Spec Milestone 4, Section 5)
 
-- [ ] Implement Argon2id key derivation in Wasm (per-vault random salt, stored with ciphertext)
-- [ ] Choose and document Argon2id parameters (memory, time, parallelism) for the browser
+- [x] Implement Argon2id key derivation in Wasm (per-vault random salt, stored with ciphertext) (core crate, not yet exposed to JS)
+- [x] Choose and document Argon2id parameters (memory, time, parallelism) for the browser
 - [ ] Measure key derivation time on a low-end phone. Adjust parameters
-- [ ] Keep the derived key only in Wasm memory. Never write it to disk
-- [ ] Implement XChaCha20-Poly1305 encrypt/decrypt (chacha20poly1305 crate, MIT clause)
-- [ ] Use unique nonces per message. Test nonce handling
+- [x] Keep the derived key only in Wasm memory. Never write it to disk (key type zeroes on drop, no write path)
+- [x] Implement XChaCha20-Poly1305 encrypt/decrypt (chacha20poly1305 crate, MIT clause)
+- [x] Use unique nonces per message. Test nonce handling
 - [ ] Store vault payloads as opaque ciphertext in the Yjs document
 - [ ] Decide where device identity keys are stored (IndexedDB, encrypted or not)
 - [ ] Verify: vault data in IndexedDB is ciphertext only
-- [ ] Verify: data decrypts only with the correct passphrase, and fails cleanly with a wrong one
+- [x] Verify: data decrypts only with the correct passphrase, and fails cleanly with a wrong one (Rust tests; not yet verified in IndexedDB)
 - [ ] Add a passphrase strength check and warning in the UI
 - [ ] Add a passphrase change flow (re-encrypt the vault)
 

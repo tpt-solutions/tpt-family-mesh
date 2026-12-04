@@ -1,0 +1,29 @@
+# cargo-deny policy for tpt-family-mesh.
+# Run: cargo deny check licenses
+#
+# Inbound rule: only MIT, BSD-3-Clause, Zlib, ISC, Unlicense crates.
+# Dual-licensed crates (MIT OR Apache-2.0) are NOT in the allow list on purpose.
+# cargo-deny will flag them, and each one must be reviewed and then added under
+# [licenses.exceptions] with a comment confirming the MIT clause is the one used.
+# Apache-2.0-only crates, GPL-3.0, AGPL-3.0 and MPL-2.0 are denied by omission.
+
+[graph]
+all-features = true
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "BSD-3-Clause",
+    "Zlib",
+    "ISC",
+    "Unlicense",
+]
+confidence-threshold = 0.93
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[advisories]
+version = 2

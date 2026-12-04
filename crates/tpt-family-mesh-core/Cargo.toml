@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "tpt-family-mesh-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Pure Rust framing, scheduling, reassembly and vault crypto for tpt-family-mesh"
+publish = false
+
+# Dependencies are limited to the crypto and hashing the spec requires. All
+# are MIT OR Apache-2.0 (MIT clause used). Audit: docs/licensing.md.
+[dependencies]
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+sha2 = "0.10"
+zeroize = "1"
+snow = { version = "0.9", default-features = false, features = ["default-resolver"] }
+getrandom = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
+[lints]
+workspace = true
