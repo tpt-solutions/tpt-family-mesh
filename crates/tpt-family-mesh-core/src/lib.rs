@@ -16,9 +16,13 @@
 use std::fmt;
 
 pub mod blob;
+pub mod magic_link;
 pub mod noise;
 pub mod ordering;
+pub mod passphrase;
 pub mod scheduler;
+pub mod sync;
+pub mod transfer;
 pub mod vault;
 
 pub use ordering::{Delivered, Receiver, RecvError, Sequencer};

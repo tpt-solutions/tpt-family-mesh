@@ -85,3 +85,16 @@ enabled. `cargo tree -p tpt-family-mesh-core -i ring` reports no match.
 Licenses of the core dependency closure (55 crates) were checked: all are MIT,
 BSD-3-Clause, ISC, Zlib, Unlicense, or dual MIT OR Apache-2.0 (MIT clause used),
 except `unicode-ident` (`Unicode-3.0`), which is an open policy question above.
+
+## yrs and the sync module (verified 2026-12-04)
+
+`yrs` 0.18.8 is MIT. The core dependency closure is now 73 crates, and `ring` is
+absent. Entries with a compound license (for example `Unlicense OR MIT`,
+`MIT OR Apache-2.0 OR LGPL-2.1-or-later`, `Apache-2.0 WITH LLVM-exception OR
+Apache-2.0 OR MIT`, `MIT OR Apache-2.0 OR BSD-1-Clause`) have an MIT option, which
+is the one selected. `unicode-ident` (`Unicode-3.0`) is still the open question.
+
+## Third batch (flate2, base64, transfer and passphrase modules)
+
+`base64` 0.22.1 and `flate2` 1.1.11 are MIT OR Apache-2.0 (MIT clause used). `miniz_oxide`
+(via flate2) is MIT OR Zlib OR Apache-2.0 (MIT clause used). `ring` remains absent.

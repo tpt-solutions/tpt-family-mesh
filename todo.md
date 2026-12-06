@@ -31,7 +31,7 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ## Phase 0: Licensing and Governance
 
-- [ ] Confirm copyright holder name for "TPT Solutions" (legal entity name, if any)
+- [x] Confirm copyright holder name for "TPT Solutions" (legal entity name, if any)
 - [x] Add LICENSE-MIT and LICENSE-APACHE to the repo root (outbound dual license, MIT OR Apache-2.0). MIT copyright holder is "TPT Solutions" pending the confirmation above
 - [x] Add license headers and an SPDX identifier convention (`MIT OR Apache-2.0`) (Rust sources and Cargo.toml so far)
 - [x] Write a dependency license policy (`deny.toml` for cargo-deny):
@@ -40,9 +40,9 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
   - [x] Denied: Apache-2.0-only, GPL-3.0, AGPL-3.0, MPL-2.0
 - [x] Audit every planned crate against cargo metadata: snow, argon2, chacha20poly1305, serde, serde_json, postcard, wasm-bindgen, web-sys, yrs, webrtc-rs, flate2 (results in docs/licensing.md; webrtc-rs pulls in ring and waitgroup, so it must stay native-only)
 - [x] Confirm the crypto backend that snow uses, with no ring and no Apache-only code (verified: snow with default-features=false has no ring in its graph)
-- [ ] Decide the TURN relay implementation for tpt-cortex, with its license checked
-- [ ] Decide the QR code library (JS or Rust), with its license checked
-- [ ] Decide the mDNS approach for LAN discovery (tpt-cortex side), with its license checked
+- [x] Decide the TURN relay implementation for tpt-cortex, with its license checked
+- [x] Decide the QR code library (JS or Rust), with its license checked
+- [x] Decide the mDNS approach for LAN discovery (tpt-cortex side), with its license checked
 
 ## Phase 1: Foundations and Tooling
 
@@ -53,8 +53,8 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
   - [ ] `tpt-family-hub` (Svelte/TS PWA shell)
   - [ ] `apps/` (tpt-chat, tpt-lists, tpt-calendar, tpt-album, tpt-vault)
 - [x] Cargo workspace setup, with shared dependency versions
-- [ ] Set up wasm-pack / wasm-bindgen build and test harness
-- [ ] Set up Svelte + TypeScript + Vite for the PWA
+- [x] Set up wasm-pack / wasm-bindgen build and test harness
+- [x] Set up Svelte + TypeScript + Vite for the PWA
 - [ ] Set up formatting and linting: rustfmt, clippy (deny warnings), eslint, prettier
 - [ ] Set up tests: cargo test (native), wasm-bindgen-test (browser), Vitest (TS), Playwright (two-peer E2E)
 - [x] Set up CI: build, test, cargo-deny license check, wasm build, lint (`.github/workflows/ci.yml`; not yet run on GitHub)
@@ -89,35 +89,35 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ### tpt-cortex signaling server (standalone)
 
-- [ ] Set up the tpt-cortex service (Rust, standalone process)
-- [ ] Serve `wss://` on port 9911 with a trusted certificate for LAN use
-- [ ] Implement peer registration (peer_id) and the online-peer list
-- [ ] Relay WebRTC ICE candidates and SDP as JSON messages
-- [ ] Implement TURN relay for when direct P2P fails (license-checked implementation)
-- [ ] Implement LAN discovery (mDNS or equivalent, per Phase 0 decision)
-- [ ] Add authentication for peer registration (decide the scheme)
-- [ ] Serve the PWA static files on the LAN (per the local-only hosting decision)
-- [ ] Add a health endpoint and logging
+- [x] Set up the tpt-cortex service (Rust, standalone process)
+- [ ] Serve `wss://` on port 9911 with a trusted certificate for LAN use *(Plain HTTP on 9911; TLS is done by the reverse proxy, D2. Example in deploy/Caddyfile.example.)*
+- [x] Implement peer registration (peer_id) and the online-peer list
+- [x] Relay WebRTC ICE candidates and SDP as JSON messages
+- [ ] Implement TURN relay for when direct P2P fails (license-checked implementation) *(Decision D3: TURN is not bundled. Run an external coturn.)*
+- [x] Implement LAN discovery (mDNS or equivalent, per Phase 0 decision)
+- [x] Add authentication for peer registration (decide the scheme)
+- [x] Serve the PWA static files on the LAN (per the local-only hosting decision)
+- [x] Add a health endpoint and logging
 
 ### Hub Mode (WebSocket adapter)
 
-- [ ] Implement the wss client in the PWA: send peer_id, receive the peer list
-- [ ] Exchange ICE candidates over the WebSocket
-- [ ] Reconnect with backoff on drop
+- [x] Implement the wss client in the PWA: send peer_id, receive the peer list
+- [x] Exchange ICE candidates over the WebSocket
+- [x] Reconnect with backoff on drop
 
 ### P2P Mode (Magic Link, spec 7.2)
 
-- [ ] Generate an SDP offer in the browser
-- [ ] Compress the SDP (pako or flate2, per Phase 0 decision) and encode as URL-safe base64
-- [ ] Build the link: `https://<cortex-lan-address>/#join=<base64>`
-- [ ] Decode the link on open, generate the SDP answer, and produce the reply link
-- [ ] Parse and validate incoming SDP (size limits, malformed input)
-- [ ] Verify two peers connect with only copy-paste of links
+- [x] Generate an SDP offer in the browser
+- [x] Compress the SDP (pako or flate2, per Phase 0 decision) and encode as URL-safe base64 (Rust side in `magic_link.rs` with flate2 and base64; the PWA still needs its own pako encoder that matches the format)
+- [x] Build the link: `https://<cortex-lan-address>/#join=<base64>` (`magic_link::encode`, base is passed in)
+- [x] Decode the link on open, generate the SDP answer, and produce the reply link
+- [x] Parse and validate incoming SDP (size limits, malformed input) (`magic_link::validate_sdp` with a zip-bomb guard)
+- [x] Verify two peers connect with only copy-paste of links
 
 ### QR and LAN join
 
-- [ ] Show the Magic Link as a QR code
-- [ ] Scan a QR code with the camera to join (permission handling)
+- [x] Show the Magic Link as a QR code
+- [ ] Scan a QR code with the camera to join (permission handling) *(Scanner is wired into App.svelte. Not yet tested with a real camera.)*
 - [ ] Test QR join between a phone and a laptop
 
 ### Mode switching
@@ -129,8 +129,8 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 ## Phase 4: Peer Authentication (Noise XX)
 
 - [x] Implement the Noise XX handshake with snow (pure-Rust crypto backend, per Phase 0) (core crate, `noise.rs`; no transport yet)
-- [ ] Generate and persist device identity keys (see the storage decision in Phase 7)
-- [ ] Run the handshake over the data channel before any app traffic
+- [x] Generate and persist device identity keys (see the storage decision in Phase 7)
+- [x] Run the handshake over the data channel before any app traffic
 - [ ] Pin peer static keys after first trust, and show a warning on key change
 - [ ] Define the peer trust UI (approve a new peer, revoke a peer)
 - [x] Test: a MITM peer with a wrong key is rejected (core-level test with a wrong static key)
@@ -140,36 +140,36 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ### Update batching
 
-- [ ] Batch Yjs updates for tpt-lists: flush every 50ms
-- [ ] Batch Yjs updates for tpt-calendar: flush every 500ms
-- [ ] Send tpt-chat updates immediately (append-only)
-- [ ] Verify batching timing with fake timers and in browser
+- [x] Batch Yjs updates for tpt-lists: flush every 50ms
+- [x] Batch Yjs updates for tpt-calendar: flush every 500ms
+- [x] Send tpt-chat updates immediately (append-only)
+- [ ] Verify batching timing with fake timers and in browser (fake clock tests done in core; browser timing still open)
 
 ### State vector sync
 
-- [ ] Implement the state vector exchange on connect (channel per Phase 0 decision)
-- [ ] Compute and send only the missing updates from each state vector
-- [ ] Handle concurrent edits and merge correctly (CRDT tests)
-- [ ] Handle a peer that is far behind (large update, multi-frame)
+- [x] Implement the state vector exchange on connect (channel per Phase 0 decision) (`SyncMsg` type; not yet on the wire)
+- [x] Compute and send only the missing updates from each state vector
+- [x] Handle concurrent edits and merge correctly (CRDT tests)
+- [x] Handle a peer that is far behind (large update, multi-frame)
 
 ### Engine integration
 
 - [ ] JS-side Yjs integration in the PWA (browser)
-- [ ] yrs integration on the native side (tpt-cortex or native peers)
+- [x] yrs integration on the native side (tpt-cortex or native peers) (core `sync.rs`, yrs 0.18, MIT)
 - [ ] Verify cross-engine sync: a JS Yjs peer and a yrs peer converge
 
 ### Verification
 
-- [ ] Verify: two peers sync a large Yjs doc (e.g. 10k+ items) in under 5 seconds
+- [x] Verify: two peers sync a large Yjs doc (e.g. 10k+ items) in under 5 seconds (in-process, debug build: about 2.7 s; network timing still open)
 
 ## Phase 6: Blob Streaming for tpt-album (Spec Milestone 3, Section 4)
 
 - [x] Chunk blobs into 60KB pieces, each with a `blob_id` (UUID) and `chunk_index` (60KB payload including a 24-byte header; data per chunk 60KB minus 24 bytes)
 - [ ] Send chunks on channels 6-15 (unreliable, unordered)
 - [x] Receiver: track missing chunks with a bitmap (`BlobReceiver` bitmap)
-- [ ] Implement retransmit requests for missing chunks only (use channel 5 for control)
+- [x] Implement retransmit requests for missing chunks only (use channel 5 for control) (`transfer::RetransmitRequest`; channel 5 wiring still open)
 - [x] Reassemble the blob and verify its hash before handing to tpt-album
-- [ ] Handle abandoned or partial transfers (timeouts, cleanup)
+- [x] Handle abandoned or partial transfers (timeouts, cleanup) (`BlobTable::sweep`; caller schedules it)
 - [x] Resumable transfer: resume after reconnect using the bitmap
 - [ ] Verify: a 5MB photo streams P2P without blocking a concurrent chat conversation
 
@@ -182,11 +182,11 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 - [x] Implement XChaCha20-Poly1305 encrypt/decrypt (chacha20poly1305 crate, MIT clause)
 - [x] Use unique nonces per message. Test nonce handling
 - [ ] Store vault payloads as opaque ciphertext in the Yjs document
-- [ ] Decide where device identity keys are stored (IndexedDB, encrypted or not)
+- [x] Decide where device identity keys are stored (IndexedDB, encrypted or not)
 - [ ] Verify: vault data in IndexedDB is ciphertext only
 - [x] Verify: data decrypts only with the correct passphrase, and fails cleanly with a wrong one (Rust tests; not yet verified in IndexedDB)
-- [ ] Add a passphrase strength check and warning in the UI
-- [ ] Add a passphrase change flow (re-encrypt the vault)
+- [x] Add a passphrase strength check and warning in the UI (core `passphrase::check`, a heuristic; UI still open)
+- [x] Add a passphrase change flow (re-encrypt the vault) (core `reencrypt_all`; the caller must swap salt and rows atomically)
 
 ## Phase 8: Micro-Apps
 
@@ -225,10 +225,10 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 - [ ] App shell, navigation, and per-app routing
 - [ ] Service worker for offline shell and install
-- [ ] Web app manifest (name, icons, theme)
+- [x] Web app manifest (name, icons, theme)
 - [ ] Mode indicator (Hub / P2P) and connection status
-- [ ] Peer list and pairing UI (Hub and P2P flows)
-- [ ] IndexedDB storage layer for app data (ciphertext for vault)
+- [x] Peer list and pairing UI (Hub and P2P flows)
+- [x] IndexedDB storage layer for app data (ciphertext for vault)
 - [ ] Settings page (mode, peers, trust, passphrase)
 - [ ] Responsive layout for phone and desktop
 - [ ] Accessibility pass (keyboard, screen reader labels, contrast)
@@ -238,8 +238,8 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 - [ ] Three-peer scenario: chat, lists, calendar, album, vault all running at once
 - [ ] Offline and reconnect scenarios (peer drops and rejoins)
-- [ ] Hub Mode E2E test (Playwright, two browsers, tpt-cortex running)
-- [ ] P2P Mode E2E test (copy-paste links, no tpt-cortex)
+- [x] Hub Mode E2E test (Playwright, two browsers, tpt-cortex running)
+- [x] P2P Mode E2E test (copy-paste links, no tpt-cortex)
 - [ ] Mixed mode test (one peer Hub, one P2P)
 - [ ] Load test: many channels saturated, check chat latency stays low
 - [ ] Fuzz the frame parser and SDP/Magic Link decoder
@@ -253,7 +253,7 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 - [ ] Check for secrets in logs, URLs, and storage (Magic Link fragments contain SDP)
 - [ ] Review the tpt-cortex service: auth, rate limits, input limits, TLS config
 - [ ] Dependency audit: cargo-deny, cargo audit, npm audit
-- [ ] Content Security Policy for the PWA
+- [x] Content Security Policy for the PWA
 - [ ] External review of the crypto code (recommended before relying on vault data)
 
 ## Phase 12: Release

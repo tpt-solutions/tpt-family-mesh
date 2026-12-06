@@ -33,3 +33,14 @@ All notable changes to this project are recorded here. Format follows
   seal/open with a random nonce per message, and a zeroing key type.
 - Noise XX handshake (`Noise_XX_25519_ChaChaPoly_BLAKE2s`) with `PeerTrust`
   pinning. Untrusted remote keys are rejected.
+
+### Added (core, third batch)
+
+- Yjs sync with `yrs` 0.18: state vectors, missing-update diffs, a `Batcher`
+  with the 50/500/0 ms flush windows, and `SyncMsg` framing.
+- Multi-frame transfer for far-behind peers: sync diffs split into blob chunks.
+- Retransmit requests (`RetransmitRequest`), and `BlobTable` with timeout sweeps.
+- Passphrase strength heuristic and passphrase change (`reencrypt_all`).
+- P2P Magic Link codec (`magic_link`): deflate + base64url, SDP validation,
+  size limits, and a decompression-bomb guard.
+- Decoder smoke tests (fixed seed, no panics on random or mutated input).

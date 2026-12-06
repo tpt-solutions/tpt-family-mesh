@@ -18,6 +18,8 @@ allow = [
     "Zlib",
     "ISC",
     "Unlicense",
+    # D7 in docs/decisions.md: permissive, no copyleft. Needed for unicode-ident.
+    "Unicode-3.0",
 ]
 confidence-threshold = 0.93
 

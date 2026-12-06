@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Reverse proxy for tpt-cortex (decision D2). Caddy terminates TLS and serves
+# the security headers. tpt-cortex itself speaks plain HTTP on 127.0.0.1:9911.
+#
+# Use the hostname your devices will open. Phones and laptops need HTTPS to use
+# the camera for QR scanning, because browsers only allow camera access in a
+# secure context.
+#
+# For a LAN-only name, `tls internal` makes Caddy issue a certificate from its
+# own local CA. Install that root CA on each device once.
+# For a public name, delete `tls internal` and Caddy gets a certificate itself.
+
+family.lan {
+    tls internal
+
+    encode zstd gzip
+
+    # WebSocket upgrades for /mesh are proxied automatically by reverse_proxy.
+    reverse_proxy 127.0.0.1:9911
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+        Cross-Origin-Opener-Policy "same-origin"
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+}

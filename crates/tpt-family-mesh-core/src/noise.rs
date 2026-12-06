@@ -46,6 +46,17 @@ pub struct Identity {
 }
 
 impl Identity {
+    /// Restore an identity from stored keys (for example, from IndexedDB).
+    pub fn from_parts(public: Vec<u8>, private: Vec<u8>) -> Self {
+        Self { public, private }
+    }
+
+    /// The private key, for persistence. Handle with care: anyone holding it
+    /// can impersonate this device.
+    pub fn private_key(&self) -> &[u8] {
+        &self.private
+    }
+
     pub fn generate() -> Result<Self, NoiseError> {
         let kp = Builder::new(PATTERN.parse().expect("valid pattern")).generate_keypair()?;
         Ok(Self {

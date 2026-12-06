@@ -1,0 +1,29 @@
+{
+  "name": "tpt-family-hub",
+  "version": "0.2.0-dev",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "wasm-pack build ../../crates/tpt-family-mesh-wasm --target web --out-dir ../../apps/hub/src/wasm --out-name tpt_family_mesh_wasm --no-pack",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/qrcode": "^1.5.6",
+    "qr-scanner": "^1.4.2",
+    "qrcode": "^1.5.4",
+    "svelte": "^5.60.1",
+    "svelte-check": "^4.7.9",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.1",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}
