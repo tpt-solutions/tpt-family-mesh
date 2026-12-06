@@ -1,329 +1,344 @@
 <script lang="ts">
   // SPDX-License-Identifier: MIT OR Apache-2.0
   import { onMount } from 'svelte';
-  import QRCode from 'qrcode';
-  import QrScanner from 'qr-scanner';
-  import qrWorkerUrl from 'qr-scanner/qr-scanner-worker.min.js?url';
   import { mesh, type Snapshot } from './lib/mesh';
-  import { settings } from './lib/store';
+  import Connect from './views/Connect.svelte';
+  import Chat from './views/Chat.svelte';
+  import Lists from './views/Lists.svelte';
+  import Calendar from './views/Calendar.svelte';
+  import Album from './views/Album.svelte';
+  import Vault from './views/Vault.svelte';
+  import Settings from './views/Settings.svelte';
 
-  // The scanner worker is served from our own origin, so the PWA needs no CDN.
-  QrScanner.WORKER_PATH = qrWorkerUrl;
+  type Tab = 'connect' | 'chat' | 'lists' | 'calendar' | 'album' | 'vault' | 'settings';
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'connect', label: 'Connect' },
+    { id: 'chat', label: 'Chat' },
+    { id: 'lists', label: 'Lists' },
+    { id: 'calendar', label: 'Calendar' },
+    { id: 'album', label: 'Album' },
+    { id: 'vault', label: 'Vault' },
+    { id: 'settings', label: 'Settings' },
+  ];
 
   let view = $state<Snapshot | null>(null);
-  let peerName = $state(settings.peerId);
-  let familyKey = $state(settings.familyKey);
-  let inviteIn = $state('');
-  let replyIn = $state('');
-  let chatText = $state('');
-  let busy = $state(false);
-  let scanTarget = $state<'accept' | 'complete' | null>(null);
-  let videoEl = $state<HTMLVideoElement | undefined>(undefined);
-
-  // While a scan is open, the camera runs and the first code read fills the
-  // matching box. Leaving the scan (cancel, success, or teardown) stops the camera.
-  $effect(() => {
-    const el = videoEl;
-    const target = scanTarget;
-    if (!el || !target) return;
-    const scanner = new QrScanner(
-      el,
-      (result) => {
-        if (target === 'accept') inviteIn = result.data;
-        else replyIn = result.data;
-        scanTarget = null;
-      },
-      { returnDetailedScanResult: true, highlightScanRegion: true, highlightCodeOutline: true },
-    );
-    scanner.start().catch((err) => {
-      scanTarget = null;
-      mesh.notify(`Camera unavailable: ${String(err instanceof Error ? err.message : err)}`);
-    });
-    return () => scanner.destroy();
-  });
+  let tab = $state<Tab>('connect');
 
   onMount(() => {
     const unsubscribe = mesh.subscribe((s) => (view = s));
-    mesh.init().catch((err) => alert(`Startup failed: ${String(err)}`));
-    // Opening an invite link (…/#join=…) pre-fills the accept box.
-    if (location.hash.startsWith('#join=')) inviteIn = location.href;
+    mesh.init().catch((err) => mesh.notify(`Startup failed: ${String(err)}`));
     return unsubscribe;
   });
 
-  function qr(text: string): Promise<string> {
-    return QRCode.toDataURL(text, { margin: 1, width: 240 });
-  }
+  const readyCount = $derived(view ? view.links.filter((l) => l.state === 'ready').length : 0);
 
-  async function run(action: () => Promise<void>): Promise<void> {
-    busy = true;
-    try {
-      await action();
-    } catch (err) {
-      mesh.notify(String(err instanceof Error ? err.message : err));
-    } finally {
-      busy = false;
+  function stateText(state: string): string {
+    switch (state) {
+      case 'awaiting-approval':
+        return 'waiting for approval';
+      case 'handshaking':
+        return 'securing';
+      default:
+        return state;
     }
-  }
-
-  function connectHub(e: SubmitEvent): void {
-    e.preventDefault();
-    mesh.connectHub(peerName.trim(), familyKey.trim());
-  }
-
-  function sendChat(e: SubmitEvent): void {
-    e.preventDefault();
-    mesh.sendChat(chatText);
-    chatText = '';
   }
 </script>
 
-<main>
-  <header>
-    <h1>TPT Family Hub</h1>
-    {#if view}
-      <p class="muted" data-testid="fingerprint">
-        {view.ready ? `This device: ${view.identityFingerprint}` : 'Starting…'}
-      </p>
-    {/if}
-  </header>
+<a class="skip" href="#main">Skip to content</a>
 
-  {#if view?.notice}
+<header class="top">
+  <h1>TPT Family Hub</h1>
+  {#if view}
+    <p class="muted" data-testid="fingerprint">
+      {view.ready ? `This device: ${view.identityFingerprint}` : 'Starting…'}
+    </p>
+    <p class="mode" data-testid="mode-badge" aria-live="polite">
+      {view.effectiveMode === 'hub' ? 'Hub Mode' : 'P2P Mode'} · {readyCount} connected
+    </p>
+  {/if}
+</header>
+
+{#if view}
+  {#if view.notice}
     <p class="notice" role="status" data-testid="notice">{view.notice}</p>
   {/if}
 
-  {#if view}
-    <section aria-labelledby="hub-heading">
-      <h2 id="hub-heading">Hub Mode</h2>
-      <form onsubmit={connectHub}>
-        <label>
-          Your name on this network
-          <input data-testid="peer-name" bind:value={peerName} autocomplete="off" required pattern="[A-Za-z0-9_-]{'{1,64}'}" />
-        </label>
-        <label>
-          Family key
-          <input data-testid="family-key" type="password" bind:value={familyKey} autocomplete="off" required />
-        </label>
-        <button type="submit" data-testid="connect-hub">Connect to hub</button>
-      </form>
-      <p data-testid="hub-status">Hub: {view.hub}</p>
-      {#if view.hub === 'online'}
-        <ul data-testid="hub-peers">
-          {#each view.hubPeers as p (p)}
-            <li>
-              {p}
-              <button disabled={busy} data-testid="call-peer" onclick={() => run(() => mesh.callHubPeer(p))}>Call</button>
-            </li>
-          {:else}
-            <li class="muted">No other devices online.</li>
-          {/each}
-        </ul>
+  {#each view.approvals as a (a.linkId)}
+    <section class="approval" data-testid="approval" aria-labelledby={`approve-${a.linkId}`}>
+      <h2 id={`approve-${a.linkId}`}>Approve {a.label}?</h2>
+      <p>Check that this code matches the one on the other device:</p>
+      <p class="code"><code>{a.remoteHex}</code></p>
+      {#if a.changedFrom}
+        <p class="warn" role="alert" data-testid="key-changed">
+          This name was used before with a different key. Approve only if you expected a new device or reinstall.
+        </p>
       {/if}
+      <div class="actions">
+        <button type="button" data-testid="approve" onclick={() => mesh.approve(a.linkId)}>Approve</button>
+        <button type="button" class="danger" data-testid="reject" onclick={() => mesh.reject(a.linkId)}>Reject</button>
+      </div>
     </section>
+  {/each}
 
-    <section aria-labelledby="p2p-heading">
-      <h2 id="p2p-heading">Direct link (no hub)</h2>
-      <button disabled={busy} data-testid="create-invite" onclick={() => run(() => mesh.createInvite())}>
-        Create invite
-      </button>
-      {#if view.invite}
-        <div class="share">
-          <textarea readonly rows="3" data-testid="invite-link" value={view.invite}></textarea>
-          {#await qr(view.invite) then src}
-            <img alt="QR code for the invite link" src={src} width="240" height="240" data-testid="invite-qr" />
-          {/await}
-        </div>
-      {/if}
+  <ul class="links" data-testid="links" aria-label="Device links">
+    {#each view.links as l (l.id)}
+      <li>
+        <span>{l.label}</span>
+        <span class="muted">{l.mode === 'hub' ? 'via hub' : 'direct'}</span>
+        <span class="state" class:good={l.state === 'ready'}>{stateText(l.state)}</span>
+        {#if l.state === 'ready' && !l.online}<span class="warn-text">no heartbeat</span>{/if}
+      </li>
+    {:else}
+      <li class="muted">No device links yet.</li>
+    {/each}
+  </ul>
 
-      <form onsubmit={(e) => { e.preventDefault(); run(() => mesh.acceptInvite(inviteIn)); }}>
-        <label>
-          Paste an invite link
-          <textarea rows="3" data-testid="accept-invite-input" bind:value={inviteIn}></textarea>
-        </label>
-        <button type="submit" disabled={busy} data-testid="accept-invite">Accept invite</button>
-        <button type="button" disabled={busy || scanTarget !== null} data-testid="scan-invite" onclick={() => (scanTarget = 'accept')}>Scan invite QR</button>
-      </form>
-      {#if scanTarget === 'accept'}
-        <div class="scan">
-          <video bind:this={videoEl} playsinline muted data-testid="scan-video" aria-label="Camera preview for scanning an invite"></video>
-          <button type="button" onclick={() => (scanTarget = null)}>Cancel scan</button>
-        </div>
-      {/if}
-      {#if view.reply}
-        <div class="share">
-          <textarea readonly rows="3" data-testid="reply-link" value={view.reply}></textarea>
-          {#await qr(view.reply) then src}
-            <img alt="QR code for the reply link" src={src} width="240" height="240" data-testid="reply-qr" />
-          {/await}
-        </div>
-      {/if}
+  <nav aria-label="Apps">
+    <ul class="tabs">
+      {#each tabs as t (t.id)}
+        <li>
+          <button
+            type="button"
+            data-testid={`tab-${t.id}`}
+            aria-current={tab === t.id ? 'page' : undefined}
+            class:active={tab === t.id}
+            onclick={() => (tab = t.id)}>{t.label}</button>
+        </li>
+      {/each}
+    </ul>
+  </nav>
 
-      <form onsubmit={(e) => { e.preventDefault(); run(() => mesh.completeInvite(replyIn)); }}>
-        <label>
-          Paste the reply link
-          <textarea rows="3" data-testid="complete-input" bind:value={replyIn}></textarea>
-        </label>
-        <button type="submit" disabled={busy} data-testid="complete-invite">Finish connection</button>
-        <button type="button" disabled={busy || scanTarget !== null} data-testid="scan-reply" onclick={() => (scanTarget = 'complete')}>Scan reply QR</button>
-      </form>
-      {#if scanTarget === 'complete'}
-        <div class="scan">
-          <video bind:this={videoEl} playsinline muted data-testid="scan-video" aria-label="Camera preview for scanning a reply"></video>
-          <button type="button" onclick={() => (scanTarget = null)}>Cancel scan</button>
-        </div>
-      {/if}
-    </section>
-
-    {#if view.approvals.length > 0}
-      <section aria-labelledby="approve-heading">
-        <h2 id="approve-heading">Approve a new device</h2>
-        <p class="muted">Check that this code matches on the other device before you approve.</p>
-        <ul>
-          {#each view.approvals as a (a.linkId)}
-            <li data-testid="approval">
-              <strong>{a.label}</strong>
-              <code data-testid="approval-code">{a.remoteHex.slice(0, 16)}</code>
-              <button data-testid="approve" onclick={() => mesh.approve(a.linkId)}>Approve</button>
-              <button data-testid="reject" onclick={() => mesh.reject(a.linkId)}>Reject</button>
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/if}
-
-    <section aria-labelledby="links-heading">
-      <h2 id="links-heading">Connections</h2>
-      <ul data-testid="links">
-        {#each view.links as l (l.id)}
-          <li>{l.label} <span class="muted">({l.mode}, {l.state})</span></li>
-        {:else}
-          <li class="muted">None yet.</li>
-        {/each}
-      </ul>
-    </section>
-
-    <section aria-labelledby="chat-heading">
-      <h2 id="chat-heading">Chat</h2>
-      <ol data-testid="chat-log">
-        {#each view.chat as line (line.id)}
-          <li class={line.mine ? 'mine' : ''} data-testid="chat-line">
-            <strong>{line.from}:</strong> {line.text}
-          </li>
-        {/each}
-      </ol>
-      <form onsubmit={sendChat}>
-        <input data-testid="chat-input" bind:value={chatText} aria-label="Message" autocomplete="off" />
-        <button type="submit" data-testid="chat-send">Send</button>
-      </form>
-    </section>
-  {/if}
-</main>
+  <main id="main" tabindex="-1">
+    {#if tab === 'connect'}<Connect {view} />{/if}
+    {#if tab === 'chat'}<Chat {view} />{/if}
+    {#if tab === 'lists'}<Lists {view} />{/if}
+    {#if tab === 'calendar'}<Calendar {view} />{/if}
+    {#if tab === 'album'}<Album {view} />{/if}
+    {#if tab === 'vault'}<Vault {view} />{/if}
+    {#if tab === 'settings'}<Settings {view} />{/if}
+  </main>
+{:else}
+  <p class="muted">Starting…</p>
+{/if}
 
 <style>
-  :root {
-    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-    color: #1b1f24;
-    background: #f6f8fb;
+  :global(:root) {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --line: #d7dce3;
+    --text: #1c2430;
+    --muted: #5b6573;
+    --accent: #1d4e89;
+    --mine: #e3eefc;
+    --warn: #8a4b00;
+    --danger: #a11d1d;
+    color-scheme: light dark;
   }
-  main {
-    max-width: 720px;
-    margin: 0 auto;
-    padding: 1rem;
+  @media (prefers-color-scheme: dark) {
+    :global(:root) {
+      --bg: #14171c;
+      --panel: #1d222a;
+      --line: #343c48;
+      --text: #e6eaf0;
+      --muted: #9aa5b4;
+      --accent: #8ab4f0;
+      --mine: #253652;
+      --warn: #f0c27a;
+      --danger: #f08a8a;
+    }
   }
-  h1 {
-    margin: 0.5rem 0 0;
-    font-size: 1.6rem;
-    color: #1d4e89;
+  :global(body) {
+    margin: 0;
+    font-family: system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
   }
-  h2 {
-    font-size: 1.1rem;
-    border-bottom: 1px solid #d8dee8;
-    padding-bottom: 0.25rem;
-  }
-  section {
-    background: #fff;
-    border-radius: 10px;
-    padding: 0.75rem 1rem;
-    margin: 0.75rem 0;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-  }
-  form {
-    display: grid;
-    gap: 0.5rem;
-    margin: 0.5rem 0;
-  }
-  label {
-    display: grid;
-    gap: 0.25rem;
-    font-size: 0.9rem;
-  }
-  input,
-  textarea {
+  :global(button),
+  :global(input),
+  :global(textarea),
+  :global(select) {
     font: inherit;
-    padding: 0.45rem;
-    border: 1px solid #b8c2d1;
-    border-radius: 6px;
-  }
-  textarea {
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: 0.8rem;
-    width: 100%;
+    color: inherit;
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.45rem;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    min-height: 2.5rem;
     box-sizing: border-box;
   }
-  button {
-    font: inherit;
-    justify-self: start;
-    padding: 0.4rem 0.9rem;
-    border: 0;
-    border-radius: 6px;
-    background: #1d4e89;
-    color: #fff;
+  :global(button) {
     cursor: pointer;
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
   }
-  button:disabled {
-    opacity: 0.5;
+  :global(button:disabled) {
+    opacity: 0.6;
     cursor: default;
   }
-  .share {
+  :global(button.link) {
+    background: none;
+    color: var(--accent);
+    padding: 0.2rem 0.3rem;
+    min-height: 0;
+    border: none;
+    text-decoration: underline;
+  }
+  :global(button.danger) {
+    background: var(--danger);
+  }
+  :global(button.link.danger) {
+    background: none;
+    color: var(--danger);
+  }
+  :global(:focus-visible) {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  :global(label) {
     display: grid;
-    gap: 0.5rem;
-    margin: 0.5rem 0;
-    justify-items: start;
+    gap: 0.25rem;
+    font-size: 0.95rem;
   }
-  .share textarea {
-    width: 100%;
+  :global(.plain) {
+    list-style: none;
+    padding: 0;
   }
-  .scan {
-    display: grid;
-    gap: 0.5rem;
-    margin: 0.5rem 0;
-    justify-items: start;
+  :global(.muted) {
+    color: var(--muted);
   }
-  .scan video {
-    width: min(100%, 320px);
-    aspect-ratio: 1;
-    object-fit: cover;
-    border-radius: 0.5rem;
-    background: #000;
+  :global(.notice) {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--accent);
+    padding: 0.6rem 0.8rem;
+    border-radius: 0.4rem;
   }
-  .notice {
-    background: #fff4d6;
-    border: 1px solid #e8c766;
-    border-radius: 8px;
-    padding: 0.5rem 0.75rem;
+  :global(.app > h2) {
+    margin-top: 0.5rem;
   }
-  .muted {
-    color: #5c6b7f;
+  :global(.sr-only) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .skip {
+    position: absolute;
+    left: -9999px;
+  }
+  .skip:focus {
+    left: 1rem;
+    top: 1rem;
+    background: var(--panel);
+    color: var(--text);
+    padding: 0.4rem 0.6rem;
+    z-index: 10;
+  }
+  main {
+    margin: 1rem auto 3rem;
+    padding: 0 1rem;
+    max-width: 64rem;
+  }
+  .top {
+    max-width: 64rem;
+    margin: 0 auto;
+    padding: 1rem 1rem 0;
+  }
+  .top h1 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+  .top p {
+    margin: 0.2rem 0;
     font-size: 0.9rem;
+    word-break: break-all;
   }
-  .mine {
-    color: #1d4e89;
+  .mode {
+    font-weight: 600;
+    color: var(--accent);
   }
-  code {
+  .approval {
+    max-width: 64rem;
+    margin: 1rem auto 0;
+    padding: 0.9rem 1rem;
+    background: var(--panel);
+    border: 2px solid var(--accent);
+    border-radius: 0.6rem;
+  }
+  .approval h2 {
+    margin: 0 0 0.4rem;
+    font-size: 1.1rem;
+  }
+  .approval .code code {
+    word-break: break-all;
+  }
+  .warn {
+    color: var(--warn);
+    font-weight: 600;
+  }
+  .warn-text {
+    color: var(--warn);
     font-size: 0.85rem;
-    margin: 0 0.5rem;
   }
-  ol,
-  ul {
-    padding-left: 1.2rem;
+  .actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .links {
+    list-style: none;
+    padding: 0;
+    max-width: 64rem;
+    margin: 1rem auto 0;
+    padding-inline: 1rem;
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.95rem;
+  }
+  .links li {
+    display: flex;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .state.good {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .tabs {
+    list-style: none;
+    padding: 0.5rem 1rem;
+    margin: 0.75rem auto 0;
+    max-width: 64rem;
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+  }
+  .tabs button {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+  }
+  .tabs button.active,
+  .tabs button[aria-current='page'] {
+    background: var(--accent);
+    color: #fff;
+    border-color: transparent;
+  }
+  :global(section.app) {
+    display: block;
+  }
+  @media (max-width: 520px) {
+    .top h1 {
+      font-size: 1.25rem;
+    }
+    .tabs button {
+      flex: 1 1 auto;
+    }
   }
 </style>

@@ -298,7 +298,7 @@ mod tests {
         // A valid SDP prefix followed by far more than the limit of zeros.
         let mut raw = vec![b'o'];
         raw.extend_from_slice(sdp().as_bytes());
-        raw.extend(std::iter::repeat(b' ').take(4 * MAX_SDP_BYTES));
+        raw.extend(std::iter::repeat_n(b' ', 4 * MAX_SDP_BYTES));
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::best());
         enc.write_all(&raw).unwrap();
         let payload = URL_SAFE_NO_PAD.encode(enc.finish().unwrap());

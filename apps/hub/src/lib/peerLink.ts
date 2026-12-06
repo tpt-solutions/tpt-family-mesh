@@ -2,9 +2,18 @@
 // One WebRTC data channel to one peer, with Noise XX authentication and
 // encrypted mesh frames on top. Signaling (Hub or Magic Link) is handled by the
 // caller. This class only knows SDP strings and ICE candidates.
-import type { Handshake, Identity, Session, Trust } from '../wasm/tpt_family_mesh_wasm';
+import type { Handshake, Identity, Scheduler, Session, Trust } from '../wasm/tpt_family_mesh_wasm';
 import type { MeshModule } from './wasm';
 import { concat, toHex } from './hex';
+import { HEARTBEAT_MS, SYSTEM_CHANNEL } from './channels';
+
+/** Bytes queued above this are refused, so a stuck link cannot grow without bound. */
+export const MAX_QUEUED_BYTES = 8 * 1024 * 1024;
+/** Stop feeding the data channel above this, and resume when it drains below the low mark. */
+const HIGH_WATER = 1024 * 1024;
+const LOW_WATER = 256 * 1024;
+/** Sealed frames held while awaiting local approval, in bytes. */
+const MAX_HELD_BYTES = 1024 * 1024;
 
 /** Wire envelope tags on the data channel. */
 export const TAG_HANDSHAKE = 0x01;
@@ -46,12 +55,20 @@ export class PeerLink {
   private session?: Session;
   private seq = new Uint32Array(16);
   private pendingCandidates: RTCIceCandidateInit[] = [];
+  /** Plain frames waiting for the wire. Sealed only when sent, so nonces stay in order. */
+  private outbox: Scheduler;
+  private queuedBytes = 0;
+  private heartbeatSeq = 0;
+  private heldInbound: Uint8Array[] = [];
+  private heldBytes = 0;
+  private heartbeat?: ReturnType<typeof setInterval>;
 
   constructor(
     readonly id: string,
     readonly initiator: boolean,
     private deps: LinkDeps,
   ) {
+    this.outbox = new deps.mesh.Scheduler();
     this.pc = new RTCPeerConnection(deps.rtcConfig ?? {});
     this.pc.onicecandidate = (e) => {
       if (e.candidate) this.deps.events.onIceCandidate(this, e.candidate.toJSON());
@@ -134,6 +151,8 @@ export class PeerLink {
   private attach(dc: RTCDataChannel): void {
     this.dc = dc;
     dc.binaryType = 'arraybuffer';
+    dc.bufferedAmountLowThreshold = LOW_WATER;
+    dc.onbufferedamountlow = () => this.pump();
     dc.onopen = () => this.beginHandshake();
     dc.onmessage = (e) => {
       this.onData(new Uint8Array(e.data as ArrayBuffer)).catch((err) => this.fail(err));
@@ -163,13 +182,17 @@ export class PeerLink {
       return;
     }
     if (tag === TAG_TRANSPORT) {
-      if (!this.session) throw new Error('transport message before handshake');
-      const frame = this.deps.mesh.decodeFrame(this.session.open(body));
-      try {
-        this.deps.events.onFrame(this, frame.channelId, frame.payload);
-      } finally {
-        frame.free();
+      if (!this.session) {
+        // The peer may finish before we approve it. Hold its sealed frames, in
+        // order, and open them only once this side approves. Nothing is delivered
+        // to the app before that. The queue is bounded.
+        if (this.state !== 'awaiting-approval') throw new Error('transport message before handshake');
+        this.heldInbound.push(body.slice());
+        this.heldBytes += body.length;
+        if (this.heldBytes > MAX_HELD_BYTES) throw new Error('too much data before approval');
+        return;
       }
+      this.openTransport(body);
       return;
     }
     throw new Error(`unknown envelope tag ${tag}`);
@@ -197,10 +220,29 @@ export class PeerLink {
     this.finishHandshake();
   }
 
+  private openTransport(body: Uint8Array): void {
+    const frame = this.deps.mesh.decodeFrame(this.session!.open(body));
+    try {
+      this.deps.events.onFrame(this, frame.channelId, frame.payload);
+    } finally {
+      frame.free();
+    }
+  }
+
   private finishHandshake(): void {
     this.session = this.hs!.finish(this.deps.trust);
     this.hs = undefined;
+    this.heartbeat = setInterval(() => this.sendHeartbeat(), HEARTBEAT_MS);
     this.setState('ready');
+    // Frames that arrived during the approval wait, in the order they were sent.
+    const held = this.heldInbound.splice(0);
+    this.heldBytes = 0;
+    for (const body of held) this.openTransport(body);
+    this.sendHeartbeat();
+  }
+
+  private sendHeartbeat(): void {
+    this.send(SYSTEM_CHANNEL, this.deps.mesh.encodeHeartbeat(this.heartbeatSeq++ >>> 0));
   }
 
   // ----- app traffic -----
@@ -210,12 +252,34 @@ export class PeerLink {
     if (this.state !== 'ready' || !this.session || !this.dc) {
       throw new Error(`link ${this.id} is not ready`);
     }
+    if (this.queuedBytes + payload.length > MAX_QUEUED_BYTES) {
+      throw new Error(`send queue full on link ${this.id}`);
+    }
     const seq = this.seq[channelId]++;
     const frame = this.deps.mesh.encodeFrame(channelId, seq, payload);
-    this.sendRaw(TAG_TRANSPORT, this.session.seal(frame));
+    this.outbox.enqueue(channelId, frame);
+    this.queuedBytes += frame.length;
+    this.pump();
+  }
+
+  /** Move queued frames onto the data channel while it has room. Scheduling is the core's weighted round robin. */
+  private pump(): void {
+    if (this.state !== 'ready' || !this.session || !this.dc) return;
+    while (this.dc.bufferedAmount < HIGH_WATER) {
+      const next = this.outbox.nextFrame();
+      if (!next) break;
+      this.queuedBytes -= next.frame.length;
+      this.sendRaw(TAG_TRANSPORT, this.session.seal(next.frame));
+    }
+  }
+
+  /** Bytes still waiting to leave this device on this link. */
+  pendingBytes(): number {
+    return this.queuedBytes;
   }
 
   close(): void {
+    clearInterval(this.heartbeat);
     try {
       this.dc?.close();
     } finally {

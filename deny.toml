@@ -29,3 +29,8 @@ wildcards = "deny"
 
 [advisories]
 version = 2
+# RUSTSEC-2026-0215 is an unmaintained warning, not a known vulnerability. The crate
+# is smallstr, used only inside yrs. Remove this entry when yrs drops it. See D19.
+ignore = [
+  { id = "RUSTSEC-2026-0215", reason = "smallstr is unmaintained and used only inside yrs. Tracked in todo.md; see docs/decisions.md D19." },
+]

@@ -2,6 +2,8 @@
 // Device storage. Decision D9 (docs/decisions.md): the Noise identity private
 // key is kept in IndexedDB unencrypted. Vault data is encrypted separately.
 // Decision D10: the family key and peer name are kept in localStorage.
+// Yjs documents are stored as update bytes. The vault document holds ciphertext
+// only, so its IndexedDB record contains no plaintext (spec 7.4).
 
 const DB_NAME = 'tpt-family-hub';
 const STORE = 'kv';
@@ -57,6 +59,19 @@ export const trustStore = {
   save: (keys: string[]) => put('trusted', keys),
 };
 
+/** Peer label (hub peer id) to the key last approved under that label. */
+export const labelKeyStore = {
+  load: async (): Promise<Record<string, string>> => (await get<Record<string, string>>('labelKeys')) ?? {},
+  save: (map: Record<string, string>) => put('labelKeys', map),
+};
+
+export const docStore = {
+  load: (channel: number) => get<Uint8Array>(`doc:${channel}`),
+  save: (channel: number, update: Uint8Array) => put(`doc:${channel}`, update),
+};
+
+export type HubMode = 'auto' | 'hub' | 'p2p';
+
 export const settings = {
   get peerId(): string {
     return localStorage.getItem('tpt.peerId') ?? '';
@@ -69,5 +84,12 @@ export const settings = {
   },
   set familyKey(v: string) {
     localStorage.setItem('tpt.familyKey', v);
+  },
+  get mode(): HubMode {
+    const v = localStorage.getItem('tpt.mode');
+    return v === 'hub' || v === 'p2p' ? v : 'auto';
+  },
+  set mode(v: HubMode) {
+    localStorage.setItem('tpt.mode', v);
   },
 };

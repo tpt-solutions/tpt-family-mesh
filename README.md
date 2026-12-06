@@ -6,20 +6,27 @@ Progress: [todo.md](todo.md).
 
 ## Status
 
-Early development (0.2.0-dev). Implemented so far:
+Early development (0.2.0-dev, not released). Code exists for the core, the wasm
+wrapper, the tpt-cortex signaling server, and the Hub PWA. Several parts are not yet
+verified on real devices, and some security items are open. See `todo.md` for progress
+and `CHANGELOG.md` for known issues.
 
-- `tpt-family-mesh-core`: frame encoding/decoding, the 16-channel map, and the
-  demultiplexer. Pure Rust, no runtime dependencies.
-- `tpt-family-mesh-wasm`: wasm-bindgen wrapper over the core.
-
-Not yet implemented: scheduler, transport, signaling, crypto, the PWA, and
-tpt-cortex. See `todo.md`.
+- Setup for the family and the server: [docs/install.md](docs/install.md)
+- Architecture and wire formats: [docs/architecture.md](docs/architecture.md),
+  [docs/protocol.md](docs/protocol.md)
+- Security: [docs/threat-model.md](docs/threat-model.md),
+  [docs/security-review.md](docs/security-review.md),
+  [docs/dependency-audit.md](docs/dependency-audit.md)
+- Backup and recovery: [docs/backup-and-recovery.md](docs/backup-and-recovery.md)
 
 ## Layout
 
 ```
-crates/tpt-family-mesh-core   framing, channel map, demux (native + wasm)
+crates/tpt-family-mesh-core   framing, scheduler, sync, Noise, vault, Magic Link (native + wasm)
 crates/tpt-family-mesh-wasm   wasm-bindgen API for the PWA
+crates/tpt-cortex             signaling server and PWA static files (plain HTTP, behind a proxy)
+apps/hub                      Hub PWA (Svelte, TypeScript, Vite)
+deploy/Caddyfile.example      HTTPS reverse proxy example
 docs/licensing.md             license policy and dependency audit
 deny.toml                     cargo-deny license policy
 ```

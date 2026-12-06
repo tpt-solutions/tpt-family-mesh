@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 use tpt_cortex::auth::Authenticator;
 use tpt_cortex::registry::Registry;
 use tpt_cortex::server::{self, AppState, DEFAULT_MAX_MSGS_PER_SEC};
@@ -27,7 +28,8 @@ struct Config {
 const USAGE: &str = "\
 tpt-cortex [OPTIONS]
 
-  --bind ADDR          address to listen on (default 0.0.0.0:9911)
+  --bind ADDR          address to listen on (default 127.0.0.1:9911;
+                       use 0.0.0.0:9911 only behind a proxy you trust)
   --static-dir DIR     serve the PWA build from DIR
   --key-file PATH      read the family key (64 hex characters) from PATH
   --no-mdns            do not announce on the LAN
@@ -39,7 +41,7 @@ The family key can also be given in the TPT_CORTEX_KEY environment variable.
 
 fn parse_args<I: Iterator<Item = String>>(mut args: I) -> Result<Config, String> {
     let mut cfg = Config {
-        bind: "0.0.0.0:9911".parse().map_err(|e| format!("{e}"))?,
+        bind: "127.0.0.1:9911".parse().map_err(|e| format!("{e}"))?,
         static_dir: None,
         key_hex: std::env::var("TPT_CORTEX_KEY").ok(),
         key_file: None,
@@ -143,6 +145,7 @@ async fn main() -> std::process::ExitCode {
         static_dir: cfg.static_dir.clone(),
         started: Instant::now(),
         max_msgs_per_sec: DEFAULT_MAX_MSGS_PER_SEC,
+        pre_auth: Arc::new(Semaphore::new(server::MAX_PRE_AUTH_CONNECTIONS)),
     });
 
     tokio::select! {

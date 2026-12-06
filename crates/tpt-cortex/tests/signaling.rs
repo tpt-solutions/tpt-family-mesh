@@ -12,7 +12,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 use tpt_cortex::auth::Authenticator;
 use tpt_cortex::registry::Registry;
-use tpt_cortex::server::{serve, AppState};
+use tokio::sync::Semaphore;
+use tpt_cortex::server::{serve, AppState, MAX_PRE_AUTH_CONNECTIONS};
 
 const KEY: [u8; 32] = [7; 32];
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -20,6 +21,14 @@ type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 async fn start(
     max_msgs_per_sec: u32,
     static_dir: Option<std::path::PathBuf>,
+) -> std::net::SocketAddr {
+    start_with_pre_auth(max_msgs_per_sec, static_dir, MAX_PRE_AUTH_CONNECTIONS).await
+}
+
+async fn start_with_pre_auth(
+    max_msgs_per_sec: u32,
+    static_dir: Option<std::path::PathBuf>,
+    pre_auth_slots: usize,
 ) -> std::net::SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -29,6 +38,7 @@ async fn start(
         static_dir,
         started: Instant::now(),
         max_msgs_per_sec,
+        pre_auth: Arc::new(Semaphore::new(pre_auth_slots)),
     });
     tokio::spawn(serve(listener, state));
     addr
@@ -265,4 +275,38 @@ async fn timing_sanity_signal_round_trip_is_fast() {
         "{:?}",
         start.elapsed()
     );
+}
+
+/// Send a raw WebSocket upgrade and return the first response bytes.
+async fn raw_upgrade(addr: std::net::SocketAddr) -> String {
+    let mut s = TcpStream::connect(addr).await.unwrap();
+    let req = "GET /mesh HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+               Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = vec![0u8; 1024];
+    let n = tokio::time::timeout(Duration::from_secs(5), s.read(&mut buf))
+        .await
+        .expect("timed out")
+        .unwrap();
+    String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+#[tokio::test]
+async fn unregistered_websockets_are_capped_with_503() {
+    let addr = start_with_pre_auth(50, None, 2).await;
+    // Two upgrades hold the two pre-auth slots until they register.
+    let mut a = connect(addr).await;
+    let _b = connect(addr).await;
+    let refused = raw_upgrade(addr).await;
+    assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
+
+    // Registering frees a slot, so a new upgrade is accepted again.
+    send(
+        &mut a,
+        json!({"type":"register","peer_id":"capped-a","token":token("capped-a")}),
+    )
+    .await;
+    assert_eq!(recv(&mut a).await["type"], "registered");
+    let accepted = raw_upgrade(addr).await;
+    assert!(accepted.starts_with("HTTP/1.1 101"), "{accepted}");
 }

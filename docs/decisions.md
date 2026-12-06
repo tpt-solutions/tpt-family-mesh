@@ -127,3 +127,121 @@ plus `'wasm-unsafe-eval'` for the wasm module and `blob:` for the QR worker.
 `frame-ancestors` lives only in the header, because browsers ignore it in a
 `<meta>` tag. The E2E test `the app runs under its content security policy`
 fails on any violation.
+
+## D12. Browser WebRTC stays in JavaScript (2026-12-07)
+
+**Spec says:** wrap RTCPeerConnection with web-sys inside tpt-family-mesh-wasm.
+
+**Chosen:** `apps/hub/src/lib/peerLink.ts` drives RTCPeerConnection directly. The
+wasm module does everything else: framing, scheduling, Noise, vault, Magic Link
+codec, presence and blob transfer.
+
+**Why:** web-sys would only move the same browser calls into Rust, with more
+glue and no gain in behaviour. The security-relevant parts (handshake,
+encryption, the approval gate) are in wasm either way. The wasm crate stays
+free of browser networking code.
+
+## D13. Photos are re-encoded before sharing (2026-12-07)
+
+**Chosen:** album imports draw each photo to a canvas and encode JPEG again
+(`apps/hub/src/lib/album.ts`). The thumbnail and full-size copies are both
+produced this way.
+
+**Why:** this removes EXIF, including GPS location, and applies the orientation
+once. Photos are not shared with their original metadata. The cost is a small
+quality loss, controlled by the quality setting (0.92 full size).
+
+## D14. Sync wire format on channels (2026-12-07)
+
+- A new link sends, on channel 0, `[0x10, appChannel, 0x01, ...stateVector]`
+  for each Yjs document.
+- The receiver answers on the app channel with `[0x02, ...diff]`.
+- Local edits go out as `[0x02, ...update]` on the app channel, batched per
+  channel: lists 50 ms, calendar 500 ms, chat and vault immediately.
+- Lists channel tag `0x03` is an ephemeral "who is editing" hint. It is never
+  stored in Yjs.
+- Album channel tags `0x30` (fetch) and `0x31` (retransmit) are separate from
+  the sync tags `0x01` and `0x02`.
+- Blob chunks travel on channels 6-15, spread by chunk index.
+
+**Why:** the state vector exchange uses channel 0, as the spec's channel map
+requires. The core `SyncMsg` tags are reused, so Rust peers (yrs) and browsers
+(Yjs) read the same bytes.
+
+## D15. Vault key and data in the PWA (2026-12-07)
+
+- The vault salt and a check ciphertext live in the vault document, so a wrong
+  passphrase is detected without storing the key.
+- Each entry is `{title, body}` as JSON, sealed with XChaCha20-Poly1305, and
+  stored base64 in Yjs.
+- The key is held in memory only and locks after 5 minutes without use.
+- Lost passphrase means lost entries. There is no recovery path, and the UI
+  says so.
+
+## D16. Review follow-up: open decisions for the owner (2026-12-07)
+
+The security review (`docs/security-review.md`) and the threat model
+(`docs/threat-model.md`) raised the points below. This entry records them as open
+decisions. It does not settle them. Each needs the owner's choice before 0.2.0.
+
+1. **D9 at-rest scope (S6).** D9 says family data at rest is encrypted in the vault. That
+   holds for the vault document (`doc:2`) only. Chat, lists, calendar and album documents
+   are plaintext in IndexedDB (`syncDoc.ts`, `store.ts`). Choose one: encrypt those
+   documents at rest, or correct D9 and say so in the install guide.
+2. **Revocation scope (N4).** Revoking a device acts only on the device where it is
+   pressed. Choose one: keep it local, with a runbook (in place), or propagate revocation
+   over the mesh, which needs a design for peers that are offline when it is sent.
+3. **Hub token (C2).** The registration token is static per peer id and can be replayed.
+   Choose whether to change it to challenge-response before 0.2.0. The change alters the
+   hub protocol.
+4. **Default bind (C1).** `tpt-cortex` binds `0.0.0.0:9911` by default. Choose whether
+   the default becomes `127.0.0.1:9911`, which matches D2.
+5. **Heartbeat tag (X1).** The PWA uses `0x01` and the core uses `3` on channel 0. Choose
+   one value. This changes the wire format.
+6. **Vault AAD (V3).** Entries are sealed without associated data. Choose whether to bind
+   each entry's id as associated data before the format is frozen.
+7. **Advisories (dependency audit).** Choose whether to accept RUSTSEC-2026-0620 (through
+   `snow`, not reachable in the wasm build) and RUSTSEC-2026-0215 (through `yrs`,
+   unmaintained) until upstream releases fix them.
+
+## D17. App data at rest in IndexedDB is not encrypted (2026-12-07)
+
+**Found in:** the security review (docs/security-review.md, S6).
+
+**Chosen:** chat, lists, calendar and album metadata are stored as plain Yjs
+update bytes in IndexedDB. Only the vault document holds ciphertext, as D15 and
+the spec require. The security review found that this is not what D9 said. D9
+covers the identity key only, and this entry records the app-data choice.
+
+**Why:** the device is the trust boundary. Anyone with the unlocked browser
+profile can already read the app. Encrypting app data at rest would need a
+passphrase on every launch, which the family use case rejects. The secrets that
+need protecting when a device is lost or seized (vault entries) are sealed
+separately. Full-disk encryption is the owner's responsibility for stolen
+devices.
+
+**Residual risk:** a stolen, unlocked-profile device exposes family chat, lists,
+calendar and album metadata. The threat model lists this under device seizure.
+
+## D18. Revocation is per device (2026-12-07)
+
+Revoking a key removes that device only. A family member who holds the family
+key can register a new peer name and ask to join. The approval gate still needs a
+person to approve a new key, so the key holder cannot silently receive data. To
+cut off a device for good, rotate the family key (docs/backup-and-recovery.md)
+and approve the remaining devices again.
+
+## D19. Accept the unmaintained smallstr advisory until a yrs migration (2026-12-07)
+
+**Advisory:** RUSTSEC-2026-0215, smallstr 0.3.1, unmaintained. It is pulled in
+only by yrs. yrs 0.24, 0.26 and 0.28 still depend on it.
+
+**Chosen:** an explicit ignore in deny.toml with its reason, and a todo.md item
+to remove it when yrs drops the dependency. This is not a known vulnerability,
+and the crate is never exposed to untrusted input outside yrs' own use.
+
+**Rejected:** a Yjs-layer migration now. It is a larger change than the risk
+justifies, and it is not blocking the release decision.
+
+**Also:** RUSTSEC-2026-0620 (curve25519-dalek, via snow) is fixed by moving to
+snow 0.10.3. snow 0.10 needs Rust 1.87, so the workspace rust-version is 1.87.

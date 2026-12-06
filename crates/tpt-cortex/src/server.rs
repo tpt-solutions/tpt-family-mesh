@@ -19,7 +19,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Message, Role, WebSocketConfig};
 use tokio_tungstenite::WebSocketStream;
@@ -35,6 +35,10 @@ use crate::static_files;
 pub const REGISTER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default cap on client messages per second, per connection.
 pub const DEFAULT_MAX_MSGS_PER_SEC: u32 = 50;
+/// Cap on WebSocket connections that have not registered yet. Each one holds a
+/// task and a socket until it registers or times out, so an unauthenticated
+/// client could otherwise exhaust them. Extra upgrades get HTTP 503.
+pub const MAX_PRE_AUTH_CONNECTIONS: usize = 64;
 
 pub struct AppState {
     pub registry: Registry,
@@ -43,6 +47,9 @@ pub struct AppState {
     pub static_dir: Option<PathBuf>,
     pub started: Instant,
     pub max_msgs_per_sec: u32,
+    /// Slots for connections that have not registered yet. A slot is held from
+    /// the WebSocket upgrade until `register` succeeds or the session ends.
+    pub pre_auth: Arc<Semaphore>,
 }
 
 type Body = Full<Bytes>;
@@ -123,6 +130,17 @@ fn websocket_upgrade(req: Request<Incoming>, st: Arc<AppState>) -> Response<Body
     };
     let accept = derive_accept_key(key.as_bytes());
 
+    let permit = match st.pre_auth.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            tracing::warn!("refusing websocket: too many unregistered connections");
+            return text(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "too many unregistered connections, retry later",
+            );
+        }
+    };
+
     tokio::spawn(async move {
         match hyper::upgrade::on(req).await {
             Ok(upgraded) => {
@@ -135,7 +153,7 @@ fn websocket_upgrade(req: Request<Incoming>, st: Arc<AppState>) -> Response<Body
                     Some(config),
                 )
                 .await;
-                run_session(ws, st).await;
+                run_session(ws, st, permit).await;
             }
             Err(e) => tracing::debug!("upgrade failed: {e}"),
         }
@@ -151,8 +169,11 @@ fn websocket_upgrade(req: Request<Incoming>, st: Arc<AppState>) -> Response<Body
 }
 
 /// One signaling connection, from `register` to close.
-pub async fn run_session<S>(ws: WebSocketStream<S>, st: Arc<AppState>)
-where
+pub async fn run_session<S>(
+    ws: WebSocketStream<S>,
+    st: Arc<AppState>,
+    pre_auth: OwnedSemaphorePermit,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let (mut sink, mut stream) = ws.split();
@@ -201,6 +222,8 @@ where
             return;
         }
     };
+    // Registered: this connection no longer counts against the pre-auth cap.
+    drop(pre_auth);
     tracing::info!(peer = %peer_id, online = st.registry.len(), "peer registered");
     let _ = tx.try_send(ServerMsg::Registered {
         peer_id: peer_id.clone(),

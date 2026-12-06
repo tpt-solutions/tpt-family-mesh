@@ -1,34 +1,96 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Orchestrates identity, trust, Hub Mode, P2P Magic Link invites and chat.
-// The UI subscribes to one immutable snapshot.
+// Orchestrates identity, trust, Hub Mode, P2P Magic Link invites, presence and
+// the apps (chat, lists, calendar, album, vault). The UI subscribes to one
+// immutable snapshot.
 import type { Identity, Trust } from '../wasm/tpt_family_mesh_wasm';
 import { loadMesh, type MeshModule } from './wasm';
 import { HubClient, type HubEvent } from './hubClient';
 import { PeerLink, type LinkState } from './peerLink';
-import { identityStore, settings, trustStore } from './store';
+import { identityStore, labelKeyStore, settings, trustStore, type HubMode } from './store';
+import { SyncedDoc, withTag } from './syncDoc';
+import { Album, type FullState, type PhotoMeta } from './album';
+import { Vault, type EntryRow } from './vault';
 import { toHex } from './hex';
-
-/** Mesh channel 1 (tpt-chat, spec 3.1). */
-export const CHAT_CHANNEL = 1;
+import { checkLabelKey, deliveryState, freshEditors, isOnline, type DeliveryState } from './logic';
+import {
+  ALBUM_CHANNEL,
+  CALENDAR_CHANNEL,
+  CHAT_CHANNEL,
+  DOC_BATCH_MS,
+  HEARTBEAT_MS,
+  LISTS_CHANNEL,
+  LISTS_PRESENCE,
+  PRESENCE_TIMEOUT_MS,
+  SYNC_STATE_VECTOR,
+  SYNC_UPDATE,
+  SYS_HEARTBEAT,
+  SYS_SYNC_REQUEST,
+  SYSTEM_CHANNEL,
+  VAULT_CHANNEL,
+  BLOB_FIRST_CHANNEL,
+  BLOB_LAST_CHANNEL,
+} from './channels';
 
 export interface LinkView {
   id: string;
   label: string;
   mode: 'hub' | 'p2p';
   state: LinkState;
+  online: boolean;
 }
 
 export interface Approval {
   linkId: string;
   label: string;
   remoteHex: string;
+  /** Set when this label was approved before under a different key. */
+  changedFrom?: string;
 }
 
 export interface ChatLine {
-  id: number;
+  id: string;
   from: string;
   text: string;
   mine: boolean;
+  at: number;
+  state?: DeliveryState;
+}
+
+export interface ListView {
+  id: string;
+  name: string;
+  items: { id: string; text: string; done: boolean }[];
+}
+
+export interface EventView {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  notes: string;
+}
+
+export interface TrustedView {
+  hex: string;
+  label?: string;
+}
+
+export interface EditorView {
+  label: string;
+  listId: string;
+}
+
+export interface PresenceView {
+  id: string;
+  label: string;
+  online: boolean;
+}
+
+export interface VaultView {
+  exists: boolean;
+  unlocked: boolean;
+  deriveMs?: number;
+  rows: EntryRow[];
 }
 
 export interface Snapshot {
@@ -36,9 +98,21 @@ export interface Snapshot {
   identityFingerprint: string;
   hub: 'off' | 'connecting' | 'online' | 'offline';
   hubPeers: string[];
+  hubReachable?: boolean;
+  mode: HubMode;
+  effectiveMode: 'hub' | 'p2p';
   links: LinkView[];
+  presence: PresenceView[];
   approvals: Approval[];
+  trusted: TrustedView[];
   chat: ChatLine[];
+  lists: ListView[];
+  editors: EditorView[];
+  events: EventView[];
+  photos: PhotoMeta[];
+  /** Full-size state per photo id: owned, ready (URL set), fetching, or none. */
+  fullSize: Record<string, { state: FullState; url?: string }>;
+  vault: VaultView;
   /** P2P: the invite link to share, once created. */
   invite: string;
   /** P2P: the reply link to send back, once an invite was accepted. */
@@ -54,32 +128,55 @@ interface HubSignal {
   candidate?: RTCIceCandidateInit;
 }
 
+interface ChatMsg {
+  id: string;
+  device: string;
+  name: string;
+  text: string;
+  at: number;
+}
+
+interface EditingHint {
+  device: string;
+  name: string;
+  listId: string;
+  at: number;
+}
+
+const HUB_CHECK_MS = 30_000;
+const HUB_CHECK_TIMEOUT_MS = 3_000;
+const EDITOR_TTL_MS = 4_000;
+const EDITING_REFRESH_MS = 2_000;
+
 export class Mesh {
   private wasm?: MeshModule;
   private identity?: Identity;
   private trust?: Trust;
   private trusted = new Set<string>();
+  private labelKeys: Record<string, string> = {};
   private links = new Map<string, PeerLink>();
   private labels = new Map<string, string>();
+  private lastSeen = new Map<string, number>();
   private hub?: HubClient;
   private p2pCounter = 0;
   private pendingInviteId?: string;
-  private chatCounter = 0;
   private listeners = new Set<Listener>();
   private encoder = new TextEncoder();
   private decoder = new TextDecoder();
-  private snap: Snapshot = {
-    ready: false,
-    identityFingerprint: '',
-    hub: 'off',
-    hubPeers: [],
-    links: [],
-    approvals: [],
-    chat: [],
-    invite: '',
-    reply: '',
-    notice: '',
-  };
+  private docs = new Map<number, SyncedDoc>();
+  private chat!: SyncedDoc;
+  private lists!: SyncedDoc;
+  private calendar!: SyncedDoc;
+  private album!: Album;
+  private vault!: Vault;
+  private editors = new Map<string, EditingHint>();
+  private editingListId?: string;
+  private editingTimer?: ReturnType<typeof setInterval>;
+  private chatVisible = false;
+  private hubCheckTimer?: ReturnType<typeof setInterval>;
+  private tickTimer?: ReturnType<typeof setInterval>;
+  private deviceId = '';
+  private snap: Snapshot = emptySnapshot();
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -87,7 +184,7 @@ export class Mesh {
     return () => this.listeners.delete(fn);
   }
 
-  /** Load wasm, the device identity and the approved keys. Safe to call twice. */
+  /** Load wasm, the device identity, the approved keys and the app documents. Safe to call twice. */
   async init(): Promise<void> {
     if (this.snap.ready) return;
     const wasm = await loadMesh();
@@ -99,16 +196,87 @@ export class Mesh {
       await identityStore.save(stored);
     }
     this.identity = wasm.Identity.fromParts(stored.public, stored.private);
+    this.deviceId = toHex(stored.public);
     const trust = new wasm.Trust();
     this.trust = trust;
     for (const hex of await trustStore.load()) {
       this.trusted.add(hex);
       trust.pin(hexToBytes(hex));
     }
-    this.update({
-      ready: true,
-      identityFingerprint: toHex(stored.public).slice(0, 16),
-    });
+    this.labelKeys = await labelKeyStore.load();
+
+    this.chat = this.makeDoc(CHAT_CHANNEL);
+    this.lists = this.makeDoc(LISTS_CHANNEL);
+    this.calendar = this.makeDoc(CALENDAR_CHANNEL);
+    const vaultDoc = this.makeDoc(VAULT_CHANNEL);
+    await Promise.all([this.chat, this.lists, this.calendar, vaultDoc].map((d) => d.restore()));
+
+    this.vault = new Vault(wasm, vaultDoc, () => this.refreshView());
+    this.album = new Album(
+      wasm,
+      this.makeDoc(ALBUM_CHANNEL),
+      this.deviceId,
+      () => this.readyLinks(),
+      () => this.refreshView(),
+      (message) => this.notify(message),
+    );
+    await this.docs.get(ALBUM_CHANNEL)!.restore();
+
+    this.chat.onChange(() => this.onChatChanged());
+    for (const d of this.docs.values()) d.onChange(() => this.refreshView());
+
+    this.update({ ready: true, identityFingerprint: this.deviceId.slice(0, 16) });
+    this.tickTimer = setInterval(() => this.tick(), 1_000);
+    this.hubCheckTimer = setInterval(() => void this.checkHub(), HUB_CHECK_MS);
+    await this.checkHub();
+    this.maybeAutoConnect();
+    this.refreshView();
+  }
+
+  private makeDoc(channel: number): SyncedDoc {
+    const doc = new SyncedDoc(channel, DOC_BATCH_MS[channel] ?? 0, (payload) =>
+      this.broadcast(channel, payload),
+    );
+    this.docs.set(channel, doc);
+    return doc;
+  }
+
+  // ----- hub reachability and mode (spec 7.1: Hub when tpt-cortex answers, else P2P) -----
+
+  /** Check whether tpt-cortex answers on this origin. */
+  async checkHub(): Promise<void> {
+    let reachable = false;
+    try {
+      const res = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HUB_CHECK_TIMEOUT_MS) });
+      reachable = res.ok;
+    } catch {
+      reachable = false;
+    }
+    const changed = reachable !== this.snap.hubReachable;
+    this.update({ hubReachable: reachable });
+    if (changed) this.refreshView();
+    this.maybeAutoConnect();
+  }
+
+  private maybeAutoConnect(): void {
+    if (this.snap.effectiveMode !== 'hub' && settings.mode !== 'hub') return;
+    if (this.hub || !this.snap.hubReachable) return;
+    const peerId = settings.peerId;
+    const familyKey = settings.familyKey;
+    if (!peerId || !familyKey) return;
+    if (settings.mode === 'auto') this.connectHub(peerId, familyKey);
+  }
+
+  /**
+   * Switch between Hub, P2P and automatic selection. Existing peer links stay
+   * up, because they are direct WebRTC connections. Only the signaling socket
+   * is closed when the mode leaves Hub.
+   */
+  setMode(mode: HubMode): void {
+    settings.mode = mode;
+    if (mode === 'p2p') this.disconnectHub();
+    this.refreshView();
+    if (mode !== 'p2p') this.maybeAutoConnect();
   }
 
   // ----- Hub Mode -----
@@ -223,15 +391,15 @@ export class Mesh {
     this.update({ notice: 'Connecting…' });
   }
 
-  // ----- approvals and chat -----
+  // ----- approvals and trust -----
 
   approve(linkId: string): void {
     const link = this.links.get(linkId);
     if (!link || !link.remoteHex) return;
     this.trusted.add(link.remoteHex);
-    trustStore.save([...this.trusted]).catch((err) =>
-      this.update({ notice: `could not save trust: ${String(err)}` }),
-    );
+    const label = this.labels.get(linkId);
+    if (label) this.labelKeys[label] = link.remoteHex;
+    this.saveTrust();
     link.approve();
     this.update({ approvals: this.snap.approvals.filter((a) => a.linkId !== linkId) });
   }
@@ -241,20 +409,323 @@ export class Mesh {
     this.update({ approvals: this.snap.approvals.filter((a) => a.linkId !== linkId) });
   }
 
+  /** Remove a key from the trust list, and drop any live link using it. */
+  revoke(hex: string): void {
+    this.trusted.delete(hex);
+    this.trust?.revoke(hexToBytes(hex));
+    for (const [label, key] of Object.entries(this.labelKeys)) {
+      if (key === hex) delete this.labelKeys[label];
+    }
+    for (const link of [...this.links.values()]) {
+      if (link.remoteHex === hex) this.dropLink(link.id);
+    }
+    this.saveTrust();
+    this.refreshView();
+  }
+
+  private saveTrust(): void {
+    trustStore.save([...this.trusted]).catch((err) => this.notify(`could not save trust: ${String(err)}`));
+    labelKeyStore.save(this.labelKeys).catch((err) => this.notify(`could not save names: ${String(err)}`));
+  }
+
+  // ----- chat -----
+
+  setChatVisible(visible: boolean): void {
+    this.chatVisible = visible;
+    if (visible) this.markChatRead();
+  }
+
   sendChat(text: string): void {
     const body = text.trim();
     if (!body) return;
-    const ready = [...this.links.values()].filter((l) => l.state === 'ready');
-    if (ready.length === 0) {
-      this.update({ notice: 'No connected peers yet.' });
-      return;
-    }
-    const bytes = this.encoder.encode(body);
-    for (const link of ready) link.send(CHAT_CHANNEL, bytes);
-    this.addChat({ from: 'me', text: body, mine: true });
+    // The message is saved locally even when no peer is connected. It reaches
+    // devices that connect later, through the state-vector catch-up.
+    const connected = this.readyLinks().length > 0;
+    const msg: ChatMsg = {
+      id: `${this.deviceId.slice(0, 12)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      device: this.deviceId,
+      name: this.myName(),
+      text: body,
+      at: Date.now(),
+    };
+    this.chat.transact((doc) => doc.getArray<ChatMsg>('messages').push([msg]));
+    if (!connected) this.notify('Saved. Devices that connect later will receive it.');
   }
 
-  // ----- internals -----
+  private onChatChanged(): void {
+    // Receipts are written outside the observer that triggered them.
+    queueMicrotask(() => {
+      const messages = this.chat.doc.getArray<ChatMsg>('messages').toArray();
+      const receipts = this.chat.doc.getMap<string>('receipts');
+      const want: [string, string][] = [];
+      for (const m of messages) {
+        if (m.device === this.deviceId) continue;
+        const key = `${m.id}|${this.deviceId}`;
+        if (!receipts.has(key)) want.push([key, 'delivered']);
+        if (this.chatVisible && receipts.get(key) !== 'read') want.push([key, 'read']);
+      }
+      if (want.length > 0) {
+        this.chat.transact((doc) => {
+          const map = doc.getMap<string>('receipts');
+          for (const [k, v] of want) map.set(k, v);
+        });
+      }
+    });
+    this.refreshView();
+  }
+
+  private markChatRead(): void {
+    this.onChatChanged();
+  }
+
+  // ----- lists -----
+
+  createList(name: string): void {
+    const clean = name.trim().slice(0, 80);
+    if (!clean) return;
+    const id = randomId();
+    this.lists.transact((doc) => doc.getMap<{ name: string }>('lists').set(id, { name: clean }));
+  }
+
+  removeList(id: string): void {
+    this.lists.transact((doc) => {
+      const items = doc.getMap<{ listId: string }>('items');
+      for (const [itemId, item] of items.entries()) if (item.listId === id) items.delete(itemId);
+      doc.getMap('lists').delete(id);
+    });
+  }
+
+  addItem(listId: string, text: string): void {
+    const clean = text.trim().slice(0, 300);
+    if (!clean) return;
+    this.lists.transact((doc) =>
+      doc.getMap<{ listId: string; text: string; done: boolean }>('items').set(randomId(), {
+        listId,
+        text: clean,
+        done: false,
+      }),
+    );
+  }
+
+  toggleItem(id: string): void {
+    this.lists.transact((doc) => {
+      const items = doc.getMap<{ listId: string; text: string; done: boolean }>('items');
+      const item = items.get(id);
+      if (item) items.set(id, { ...item, done: !item.done });
+    });
+  }
+
+  removeItem(id: string): void {
+    this.lists.transact((doc) => doc.getMap('items').delete(id));
+  }
+
+  /** Tell peers which list this device is editing. Ephemeral, never stored. */
+  setEditing(listId: string | undefined): void {
+    this.editingListId = listId;
+    clearInterval(this.editingTimer);
+    this.editingTimer = undefined;
+    if (listId) {
+      this.broadcastEditing();
+      this.editingTimer = setInterval(() => this.broadcastEditing(), EDITING_REFRESH_MS);
+    }
+  }
+
+  private broadcastEditing(): void {
+    if (!this.editingListId) return;
+    const body = this.encoder.encode(
+      JSON.stringify({ device: this.deviceId, name: this.myName(), listId: this.editingListId }),
+    );
+    this.broadcast(LISTS_CHANNEL, withTag(LISTS_PRESENCE, body));
+  }
+
+  // ----- calendar -----
+
+  saveEvent(ev: { id?: string; title: string; start: string; end: string; notes: string }): void {
+    const title = ev.title.trim().slice(0, 200);
+    if (!title) throw new Error('an event needs a title');
+    if (!ev.start || !ev.end || ev.end < ev.start) throw new Error('the end must be after the start');
+    const id = ev.id ?? randomId();
+    this.calendar.transact((doc) =>
+      doc.getMap<Omit<EventView, 'id'>>('events').set(id, {
+        title,
+        start: ev.start,
+        end: ev.end,
+        notes: ev.notes.slice(0, 1000),
+      }),
+    );
+  }
+
+  removeEvent(id: string): void {
+    this.calendar.transact((doc) => doc.getMap('events').delete(id));
+  }
+
+  // ----- album -----
+
+  async importPhoto(file: File): Promise<void> {
+    await this.album.importFile(file);
+  }
+
+  fetchPhoto(id: string): void {
+    this.album.fetch(id);
+  }
+
+  photoUrl(id: string): string | undefined {
+    return this.album.fullUrl(id);
+  }
+
+  photoState(id: string) {
+    return this.album.stateOf(id);
+  }
+
+  // ----- vault -----
+
+  /** Strength from the core checker: 'weak', 'fair' or 'strong', with warnings. */
+  passphraseStrength(passphrase: string): { strength: string; warnings: string[] } {
+    const report = this.requireWasm().checkPassphrase(passphrase);
+    return { strength: report.strength, warnings: report.warnings };
+  }
+
+  vaultSetup(passphrase: string): void {
+    this.vault.setup(passphrase);
+  }
+
+  vaultUnlock(passphrase: string): boolean {
+    return this.vault.unlock(passphrase);
+  }
+
+  vaultLock(): void {
+    this.vault.lock();
+  }
+
+  vaultTouch(): void {
+    this.vault.touch();
+  }
+
+  vaultAdd(title: string, body: string): void {
+    this.vault.add({ title: title.slice(0, 200), body: body.slice(0, 20_000) });
+  }
+
+  vaultRemove(id: string): void {
+    this.vault.remove(id);
+  }
+
+  vaultContent(id: string) {
+    return this.vault.content(id);
+  }
+
+  // ----- presence -----
+
+  private tick(): void {
+    const now = Date.now();
+    const editors = freshEditors(this.editors, now, EDITOR_TTL_MS);
+    const presence = this.presenceList(now);
+    const unchanged =
+      editors.length === this.snap.editors.length && presence.length === this.snap.presence.length;
+    this.update({
+      editors: editors.map((e) => ({ label: e.name, listId: e.listId })),
+      presence,
+    });
+    if (!unchanged) this.refreshView();
+  }
+
+  private presenceList(now: number): PresenceView[] {
+    return this.readyLinks().map((l) => ({
+      id: l.id,
+      label: this.labelFor(l.id, l.remoteHex),
+      online: isOnline(this.lastSeen.get(l.id), now, PRESENCE_TIMEOUT_MS),
+    }));
+  }
+
+  // ----- snapshot -----
+
+  private refreshView(): void {
+    const chatDoc = this.chat.doc;
+    const messages = chatDoc.getArray<ChatMsg>('messages').toArray();
+    const receipts = chatDoc.getMap<string>('receipts');
+    const chat: ChatLine[] = messages.map((m) => {
+      const line: ChatLine = {
+        id: m.id,
+        from: m.device === this.deviceId ? 'me' : m.name,
+        text: m.text,
+        mine: m.device === this.deviceId,
+        at: m.at,
+      };
+      if (line.mine) {
+        const seen: Record<string, 'delivered' | 'read'> = {};
+        for (const [k, v] of receipts.entries()) {
+          if (k.startsWith(`${m.id}|`)) seen[k.slice(m.id.length + 1)] = v as 'delivered' | 'read';
+        }
+        line.state = deliveryState(seen);
+      }
+      return line;
+    });
+
+    const lists: ListView[] = [];
+    const listDoc = this.lists.doc;
+    const items = listDoc.getMap<{ listId: string; text: string; done: boolean }>('items');
+    for (const [id, l] of listDoc.getMap<{ name: string }>('lists').entries()) {
+      const its: ListView['items'] = [];
+      for (const [iid, it] of items.entries()) {
+        if (it.listId === id) its.push({ id: iid, text: it.text, done: it.done });
+      }
+      lists.push({ id, name: l.name, items: its });
+    }
+    lists.sort((a, b) => a.name.localeCompare(b.name));
+
+    const events: EventView[] = [];
+    for (const [id, e] of this.calendar.doc.getMap<Omit<EventView, 'id'>>('events').entries()) {
+      events.push({ id, ...e });
+    }
+    events.sort((a, b) => a.start.localeCompare(b.start));
+
+    const vaultView: VaultView = {
+      exists: this.vault.hasVault,
+      unlocked: this.vault.unlocked,
+      deriveMs: this.vault.deriveMs,
+      rows: this.vault.rows(),
+    };
+
+    this.update({
+      links: this.linkViews(),
+      trusted: this.trustedViews(),
+      chat,
+      lists,
+      events,
+      photos: this.album.photos,
+      fullSize: Object.fromEntries(
+        this.album.photos.map((p) => [p.id, { state: this.album.stateOf(p.id), url: this.album.fullUrl(p.id) }]),
+      ),
+      vault: vaultView,
+      effectiveMode: this.effectiveMode(),
+      mode: settings.mode,
+    });
+  }
+
+  private effectiveMode(): 'hub' | 'p2p' {
+    const mode = settings.mode;
+    if (mode === 'hub') return 'hub';
+    if (mode === 'p2p') return 'p2p';
+    return this.snap.hubReachable ? 'hub' : 'p2p';
+  }
+
+  private linkViews(): LinkView[] {
+    const now = Date.now();
+    return [...this.links.values()].map((l) => ({
+      id: l.id,
+      label: this.labelFor(l.id, l.remoteHex),
+      mode: l.id.startsWith('hub:') ? 'hub' : 'p2p',
+      state: l.state,
+      online: isOnline(this.lastSeen.get(l.id), now, PRESENCE_TIMEOUT_MS),
+    }));
+  }
+
+  private trustedViews(): TrustedView[] {
+    const names = new Map<string, string>();
+    for (const [label, hex] of Object.entries(this.labelKeys)) names.set(hex, label);
+    return [...this.trusted].map((hex) => ({ hex, label: names.get(hex) }));
+  }
+
+  // ----- links -----
 
   private newLink(id: string, initiator: boolean, mode: 'hub' | 'p2p', label?: string): PeerLink {
     const wasm = this.requireWasm();
@@ -275,7 +746,7 @@ export class Mesh {
       },
     });
     this.links.set(id, link);
-    this.emitLinks();
+    this.refreshView();
     return link;
   }
 
@@ -283,42 +754,112 @@ export class Mesh {
     const link = this.links.get(id);
     if (link) link.close();
     this.links.delete(id);
+    this.lastSeen.delete(id);
+  }
+
+  private readyLinks(): PeerLink[] {
+    return [...this.links.values()].filter((l) => l.state === 'ready');
+  }
+
+  private broadcast(channel: number, payload: Uint8Array): void {
+    for (const link of this.readyLinks()) {
+      try {
+        link.send(channel, payload);
+      } catch (err) {
+        console.warn(`could not send on channel ${channel} to ${link.id}:`, err);
+      }
+    }
   }
 
   private onLinkState(link: PeerLink): void {
+    if (link.state === 'ready') {
+      this.lastSeen.set(link.id, Date.now());
+      this.requestSync(link);
+    }
     if (link.state === 'closed' || link.state === 'failed') {
       this.links.delete(link.id);
+      this.lastSeen.delete(link.id);
       this.update({ approvals: this.snap.approvals.filter((a) => a.linkId !== link.id) });
     }
-    this.emitLinks();
+    this.refreshView();
+  }
+
+  /** On a new link, ask the peer for everything we are missing on each app channel. */
+  private requestSync(link: PeerLink): void {
+    for (const [channel, doc] of this.docs) {
+      const sv = withTag(SYNC_STATE_VECTOR, doc.stateVector());
+      const payload = new Uint8Array(2 + sv.length);
+      payload[0] = SYS_SYNC_REQUEST;
+      payload[1] = channel;
+      payload.set(sv, 2);
+      try {
+        link.send(SYSTEM_CHANNEL, payload);
+      } catch (err) {
+        console.warn(`sync request failed on ${link.id}:`, err);
+      }
+    }
   }
 
   private onApproval(link: PeerLink, remoteHex: string): void {
-    const approval: Approval = { linkId: link.id, label: this.labelFor(link.id, remoteHex), remoteHex };
+    const rawLabel = this.labels.get(link.id);
+    const check = checkLabelKey(this.labelKeys, rawLabel, remoteHex);
+    const approval: Approval = {
+      linkId: link.id,
+      label: this.labelFor(link.id, remoteHex),
+      remoteHex,
+      changedFrom: check.kind === 'changed' ? check.previous : undefined,
+    };
     this.update({ approvals: [...this.snap.approvals, approval] });
   }
 
   private onFrame(link: PeerLink, channelId: number, payload: Uint8Array): void {
-    if (channelId !== CHAT_CHANNEL) return;
-    this.addChat({ from: this.labelFor(link.id, link.remoteHex), text: this.decoder.decode(payload), mine: false });
+    this.lastSeen.set(link.id, Date.now());
+    try {
+      if (channelId === SYSTEM_CHANNEL) {
+        this.onSystem(link, payload);
+        return;
+      }
+      if (channelId >= BLOB_FIRST_CHANNEL && channelId <= BLOB_LAST_CHANNEL) {
+        this.album.onFrame(link, channelId, payload);
+        return;
+      }
+      if (channelId === ALBUM_CHANNEL && this.album.onFrame(link, channelId, payload)) return;
+      if (channelId === LISTS_CHANNEL && payload[0] === LISTS_PRESENCE) {
+        this.onEditing(payload.subarray(1));
+        return;
+      }
+      const doc = this.docs.get(channelId);
+      if (!doc) return;
+      doc.receive(payload);
+    } catch (err) {
+      console.error(`frame on channel ${channelId} from ${link.id}:`, err);
+      this.notify(`a message from ${this.labelFor(link.id, link.remoteHex)} could not be read`);
+    }
+  }
+
+  private onSystem(link: PeerLink, payload: Uint8Array): void {
+    if (payload[0] === SYS_HEARTBEAT) return;
+    if (payload[0] !== SYS_SYNC_REQUEST) return; // unknown system tags are ignored
+    const appChannel = payload[1];
+    const body = payload.subarray(2);
+    const doc = this.docs.get(appChannel);
+    if (!doc || body[0] !== SYNC_STATE_VECTOR) return;
+    link.send(appChannel, withTag(SYNC_UPDATE, doc.diffFor(body.subarray(1))));
+  }
+
+  private onEditing(body: Uint8Array): void {
+    const hint = JSON.parse(this.decoder.decode(body)) as { device: string; name: string; listId: string };
+    if (typeof hint.listId !== 'string' || typeof hint.device !== 'string') return;
+    this.editors.set(hint.device, { ...hint, at: Date.now() });
+    this.refreshView();
   }
 
   private labelFor(linkId: string, remoteHex?: string): string {
     return this.labels.get(linkId) ?? (remoteHex ? `device ${remoteHex.slice(0, 8)}` : linkId);
   }
 
-  private addChat(line: Omit<ChatLine, 'id'>): void {
-    this.update({ chat: [...this.snap.chat, { id: ++this.chatCounter, ...line }] });
-  }
-
-  private emitLinks(): void {
-    const links: LinkView[] = [...this.links.values()].map((l) => ({
-      id: l.id,
-      label: this.labelFor(l.id, l.remoteHex),
-      mode: l.id.startsWith('hub:') ? 'hub' : 'p2p',
-      state: l.state,
-    }));
-    this.update({ links });
+  private myName(): string {
+    return settings.peerId || `device ${this.deviceId.slice(0, 8)}`;
   }
 
   /** Show a short message to the user. */
@@ -355,6 +896,35 @@ export class Mesh {
     if (!this.hub?.connected) throw new Error('not connected to the hub');
     return this.hub;
   }
+}
+
+function emptySnapshot(): Snapshot {
+  return {
+    ready: false,
+    identityFingerprint: '',
+    hub: 'off',
+    hubPeers: [],
+    mode: 'auto',
+    effectiveMode: 'p2p',
+    links: [],
+    presence: [],
+    approvals: [],
+    trusted: [],
+    chat: [],
+    lists: [],
+    editors: [],
+    events: [],
+    photos: [],
+    fullSize: {},
+    vault: { exists: false, unlocked: false, rows: [] },
+    invite: '',
+    reply: '',
+    notice: '',
+  };
+}
+
+function randomId(): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(8)));
 }
 
 function hexToBytes(hex: string): Uint8Array {

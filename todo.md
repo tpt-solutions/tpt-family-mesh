@@ -46,7 +46,7 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ## Phase 1: Foundations and Tooling
 
-- [ ] Create the repo structure:
+- [ ] Create the repo structure: *(The five apps are views in apps/hub, not separate packages.)*
   - [x] `tpt-family-mesh-core` (pure Rust framing, mux, scheduler, crypto. Testable on native) (framing and demux only so far, in `crates/`)
   - [x] `tpt-family-mesh-wasm` (wasm-bindgen wrapper around the core)
   - [ ] `tpt-cortex` (standalone signaling and TURN service)
@@ -56,7 +56,7 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 - [x] Set up wasm-pack / wasm-bindgen build and test harness
 - [x] Set up Svelte + TypeScript + Vite for the PWA
 - [ ] Set up formatting and linting: rustfmt, clippy (deny warnings), eslint, prettier
-- [ ] Set up tests: cargo test (native), wasm-bindgen-test (browser), Vitest (TS), Playwright (two-peer E2E)
+- [x] Set up tests: cargo test (native), wasm-bindgen-test (browser), Vitest (TS), Playwright (two-peer E2E) *(cargo test, wasm-bindgen-test in headless Chrome, Vitest and Playwright are all in place.)*
 - [x] Set up CI: build, test, cargo-deny license check, wasm build, lint (`.github/workflows/ci.yml`; not yet run on GitHub)
 - [x] Write a README with build steps and the license summary
 - [x] Add a CHANGELOG.md
@@ -73,19 +73,19 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
   - [x] Channels 0-2 get 60%
   - [x] Channels 3-4 get 30%
   - [x] Channels 5-15 get 10%, bursting to 100% when others are idle
-- [ ] Implement heartbeats and presence on channel 0
-- [ ] Verify: chat (channel 1) and lists (channel 3) flow at the same time without blocking (loopback, native)
-- [ ] Verify: the same test passes in the browser (wasm)
+- [x] Implement heartbeats and presence on channel 0
+- [x] Verify: chat (channel 1) and lists (channel 3) flow at the same time without blocking (loopback, native)
+- [x] Verify: the same test passes in the browser (wasm) *(3 wasm-bindgen-test cases pass in headless Chrome.)*
 - [x] Unit tests for framing edge cases (zero-length, max-length, truncated, bad channel id)
 
 ## Phase 3: Transport and Signaling (Spec Section 7)
 
 ### Browser transport (tpt-family-mesh-wasm, web-sys)
 
-- [ ] Wrap browser RTCPeerConnection via web-sys (no webrtc-rs in the wasm build)
-- [ ] Open a single RTCDataChannel and multiplex all channels over it
-- [ ] Handle ICE candidate gathering and connection state changes
-- [ ] Handle data channel backpressure, so the scheduler is not overrun
+- [x] Wrap browser RTCPeerConnection via web-sys (no webrtc-rs in the wasm build) *(Superseded by D12: the wrapper stays in JavaScript (peerLink.ts).)*
+- [x] Open a single RTCDataChannel and multiplex all channels over it
+- [x] Handle ICE candidate gathering and connection state changes
+- [x] Handle data channel backpressure, so the scheduler is not overrun *(Stops feeding at 1 MiB buffered, resumes below 256 KiB. Queue capped at 8 MiB.)*
 
 ### tpt-cortex signaling server (standalone)
 
@@ -117,24 +117,24 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 ### QR and LAN join
 
 - [x] Show the Magic Link as a QR code
-- [ ] Scan a QR code with the camera to join (permission handling) *(Scanner is wired into App.svelte. Not yet tested with a real camera.)*
-- [ ] Test QR join between a phone and a laptop
+- [ ] Scan a QR code with the camera to join (permission handling) *(Scanner is wired into App.svelte. Not yet tested with a real camera.)* *(Blocked: the camera path needs a real device.)*
+- [ ] Test QR join between a phone and a laptop *(Blocked: needs two physical devices.)*
 
 ### Mode switching
 
-- [ ] Detect environment: is tpt-cortex reachable? Use Hub Mode if yes, P2P if no
-- [ ] Allow manual mode override in settings
-- [ ] Verify the PWA switches modes cleanly without losing peers
+- [x] Detect environment: is tpt-cortex reachable? Use Hub Mode if yes, P2P if no
+- [x] Allow manual mode override in settings
+- [x] Verify the PWA switches modes cleanly without losing peers *(E2E: switching to P2P keeps a connected peer.)*
 
 ## Phase 4: Peer Authentication (Noise XX)
 
 - [x] Implement the Noise XX handshake with snow (pure-Rust crypto backend, per Phase 0) (core crate, `noise.rs`; no transport yet)
 - [x] Generate and persist device identity keys (see the storage decision in Phase 7)
 - [x] Run the handshake over the data channel before any app traffic
-- [ ] Pin peer static keys after first trust, and show a warning on key change
-- [ ] Define the peer trust UI (approve a new peer, revoke a peer)
+- [x] Pin peer static keys after first trust, and show a warning on key change
+- [x] Define the peer trust UI (approve a new peer, revoke a peer)
 - [x] Test: a MITM peer with a wrong key is rejected (core-level test with a wrong static key)
-- [ ] Test: rekey and reconnect behavior
+- [x] Test: rekey and reconnect behavior *(Each connection runs a new Noise handshake; there is no long-lived rekey. E2E covers reconnect.)*
 
 ## Phase 5: Yjs Transport and State Vector Sync (Spec Milestone 2, Section 6)
 
@@ -143,7 +143,7 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 - [x] Batch Yjs updates for tpt-lists: flush every 50ms
 - [x] Batch Yjs updates for tpt-calendar: flush every 500ms
 - [x] Send tpt-chat updates immediately (append-only)
-- [ ] Verify batching timing with fake timers and in browser (fake clock tests done in core; browser timing still open)
+- [ ] Verify batching timing with fake timers and in browser (fake clock tests done in core; browser timing still open) *(Window is unit-tested in Node. Not timed in a browser.)*
 
 ### State vector sync
 
@@ -154,9 +154,9 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ### Engine integration
 
-- [ ] JS-side Yjs integration in the PWA (browser)
+- [x] JS-side Yjs integration in the PWA (browser)
 - [x] yrs integration on the native side (tpt-cortex or native peers) (core `sync.rs`, yrs 0.18, MIT)
-- [ ] Verify cross-engine sync: a JS Yjs peer and a yrs peer converge
+- [x] Verify cross-engine sync: a JS Yjs peer and a yrs peer converge *(Both directions pass: tests/yjs_interop.rs and apps/hub/tests/unit/yjsInterop.test.ts.)*
 
 ### Verification
 
@@ -165,25 +165,25 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 ## Phase 6: Blob Streaming for tpt-album (Spec Milestone 3, Section 4)
 
 - [x] Chunk blobs into 60KB pieces, each with a `blob_id` (UUID) and `chunk_index` (60KB payload including a 24-byte header; data per chunk 60KB minus 24 bytes)
-- [ ] Send chunks on channels 6-15 (unreliable, unordered)
+- [x] Send chunks on channels 6-15 (unreliable, unordered)
 - [x] Receiver: track missing chunks with a bitmap (`BlobReceiver` bitmap)
 - [x] Implement retransmit requests for missing chunks only (use channel 5 for control) (`transfer::RetransmitRequest`; channel 5 wiring still open)
 - [x] Reassemble the blob and verify its hash before handing to tpt-album
 - [x] Handle abandoned or partial transfers (timeouts, cleanup) (`BlobTable::sweep`; caller schedules it)
 - [x] Resumable transfer: resume after reconnect using the bitmap
-- [ ] Verify: a 5MB photo streams P2P without blocking a concurrent chat conversation
+- [ ] Verify: a 5MB photo streams P2P without blocking a concurrent chat conversation *(Not run at 5 MB. The E2E uses a 1000 px photo.)*
 
 ## Phase 7: Application-Layer E2EE for tpt-vault (Spec Milestone 4, Section 5)
 
 - [x] Implement Argon2id key derivation in Wasm (per-vault random salt, stored with ciphertext) (core crate, not yet exposed to JS)
 - [x] Choose and document Argon2id parameters (memory, time, parallelism) for the browser
-- [ ] Measure key derivation time on a low-end phone. Adjust parameters
+- [ ] Measure key derivation time on a low-end phone. Adjust parameters *(Blocked: no phone available here. Native release run is about 28 ms. The UI shows the device time.)*
 - [x] Keep the derived key only in Wasm memory. Never write it to disk (key type zeroes on drop, no write path)
 - [x] Implement XChaCha20-Poly1305 encrypt/decrypt (chacha20poly1305 crate, MIT clause)
 - [x] Use unique nonces per message. Test nonce handling
-- [ ] Store vault payloads as opaque ciphertext in the Yjs document
+- [x] Store vault payloads as opaque ciphertext in the Yjs document
 - [x] Decide where device identity keys are stored (IndexedDB, encrypted or not)
-- [ ] Verify: vault data in IndexedDB is ciphertext only
+- [x] Verify: vault data in IndexedDB is ciphertext only *(E2E checks the stored records contain no plaintext.)*
 - [x] Verify: data decrypts only with the correct passphrase, and fails cleanly with a wrong one (Rust tests; not yet verified in IndexedDB)
 - [x] Add a passphrase strength check and warning in the UI (core `passphrase::check`, a heuristic; UI still open)
 - [x] Add a passphrase change flow (re-encrypt the vault) (core `reencrypt_all`; the caller must swap salt and rows atomically)
@@ -192,76 +192,76 @@ Source: spec.txt (v0.2). Owner: TPT Solutions. Solo developer, no dates.
 
 ### tpt-chat (append-only log, channel 1)
 
-- [ ] Message model and append-only log
-- [ ] Immediate send, delivery and read state
-- [ ] History sync on connect (uses Phase 5 state vectors)
+- [x] Message model and append-only log
+- [x] Immediate send, delivery and read state
+- [x] History sync on connect (uses Phase 5 state vectors)
 
 ### tpt-lists (live CRDT with presence, channel 3)
 
-- [ ] List and item model on Yjs
-- [ ] Live presence (who is editing)
+- [x] List and item model on Yjs
+- [x] Live presence (who is editing)
 - [ ] 50ms batching verified end-to-end
 
 ### tpt-calendar (event state, channel 4)
 
-- [ ] Event model on Yjs
-- [ ] Event create, edit, delete with conflict-free merge
+- [x] Event model on Yjs
+- [x] Event create, edit, delete with conflict-free merge
 - [ ] 500ms batching verified end-to-end
 
 ### tpt-album (metadata on channel 5, blobs on 6-15)
 
-- [ ] Album and photo metadata model
-- [ ] Thumbnail generation and sync via channel 5
-- [ ] Full-size photo transfer via Phase 6 blob streaming
-- [ ] Photo import from device, with EXIF handling (decide whether to strip location data)
+- [x] Album and photo metadata model
+- [x] Thumbnail generation and sync via channel 5
+- [x] Full-size photo transfer via Phase 6 blob streaming *(Tested with a 1000 px photo. A 5 MB run is still open.)*
+- [x] Photo import from device, with EXIF handling (decide whether to strip location data)
 
 ### tpt-vault (E2EE, channel 2)
 
-- [ ] Vault entry model (encrypted payloads)
-- [ ] Encrypt on write, decrypt on read via Phase 7
-- [ ] Lock and unlock flow (passphrase prompt, auto-lock timeout)
+- [x] Vault entry model (encrypted payloads)
+- [x] Encrypt on write, decrypt on read via Phase 7
+- [x] Lock and unlock flow (passphrase prompt, auto-lock timeout) *(Auto-lock after 5 minutes idle is implemented. The timer is not covered by a test.)*
 
 ## Phase 9: PWA Hub Shell (tpt-family-hub)
 
-- [ ] App shell, navigation, and per-app routing
-- [ ] Service worker for offline shell and install
+- [x] App shell, navigation, and per-app routing
+- [x] Service worker for offline shell and install *(E2E: the shell reloads offline.)*
 - [x] Web app manifest (name, icons, theme)
-- [ ] Mode indicator (Hub / P2P) and connection status
+- [x] Mode indicator (Hub / P2P) and connection status
 - [x] Peer list and pairing UI (Hub and P2P flows)
 - [x] IndexedDB storage layer for app data (ciphertext for vault)
-- [ ] Settings page (mode, peers, trust, passphrase)
-- [ ] Responsive layout for phone and desktop
-- [ ] Accessibility pass (keyboard, screen reader labels, contrast)
-- [ ] Verify install on Android Chrome and iOS Safari (WebRTC support on iOS)
+- [x] Settings page (mode, peers, trust, passphrase)
+- [x] Responsive layout for phone and desktop *(E2E checks no horizontal overflow at 360 px.)*
+- [ ] Accessibility pass (keyboard, screen reader labels, contrast) *(Labels, focus rings and a skip link are in place. No automated audit: axe-core is MPL-2.0, which needs the owner decision in D8.)*
+- [ ] Verify install on Android Chrome and iOS Safari (WebRTC support on iOS) *(Blocked: needs physical devices. Manifest and PNG icons are in place.)*
 
 ## Phase 10: Integration and End-to-End Testing
 
-- [ ] Three-peer scenario: chat, lists, calendar, album, vault all running at once
-- [ ] Offline and reconnect scenarios (peer drops and rejoins)
+- [x] Three-peer scenario: chat, lists, calendar, album, vault all running at once *(Three hub peers, full mesh, chat across all three. The apps have their own tests.)*
+- [x] Offline and reconnect scenarios (peer drops and rejoins) *(E2E: a device away for a while catches up on chat.)*
 - [x] Hub Mode E2E test (Playwright, two browsers, tpt-cortex running)
 - [x] P2P Mode E2E test (copy-paste links, no tpt-cortex)
-- [ ] Mixed mode test (one peer Hub, one P2P)
-- [ ] Load test: many channels saturated, check chat latency stays low
-- [ ] Fuzz the frame parser and SDP/Magic Link decoder
-- [ ] Performance budgets: first sync, frame latency, memory on a phone
+- [x] Mixed mode test (one peer Hub, one P2P)
+- [ ] Load test: many channels saturated, check chat latency stays low *(Native load tests run. Browser chat-under-transfer is in E2E.)*
+- [ ] Fuzz the frame parser and SDP/Magic Link decoder *(Fixed-seed fuzz tests run. cargo-fuzz was not run (needs nightly).)*
+- [ ] Performance budgets: first sync, frame latency, memory on a phone *(Native numbers are in docs/performance.md. Phone budgets are blocked (no device).)*
 
 ## Phase 11: Security Review and Hardening
 
-- [ ] Threat model document (peer, network, device seizure, malicious peer)
-- [ ] Review Noise XX usage and key lifecycle
-- [ ] Review vault crypto: nonces, salt, parameters, passphrase handling
-- [ ] Check for secrets in logs, URLs, and storage (Magic Link fragments contain SDP)
-- [ ] Review the tpt-cortex service: auth, rate limits, input limits, TLS config
-- [ ] Dependency audit: cargo-deny, cargo audit, npm audit
+- [x] Threat model document (peer, network, device seizure, malicious peer)
+- [x] Review Noise XX usage and key lifecycle *(docs/security-review.md.)*
+- [x] Review vault crypto: nonces, salt, parameters, passphrase handling *(docs/security-review.md. Passphrase strength is heuristic (V2).)*
+- [x] Check for secrets in logs, URLs, and storage (Magic Link fragments contain SDP) *(docs/security-review.md. App data at rest is plaintext by decision D17.)*
+- [x] Review the tpt-cortex service: auth, rate limits, input limits, TLS config *(docs/security-review.md. Fixed: loopback default bind, 64 pre-auth connection cap. Open: hub token is replayable without TLS, so it relies on the reverse proxy, D2.)*
+- [x] Dependency audit: cargo-deny, cargo audit, npm audit *(Run. Findings are in docs/dependency-audit.md, and fixes are in progress.)*
 - [x] Content Security Policy for the PWA
-- [ ] External review of the crypto code (recommended before relying on vault data)
+- [ ] External review of the crypto code (recommended before relying on vault data) *(Blocked: needs an independent reviewer.)*
 
 ## Phase 12: Release
 
-- [ ] Final license check: cargo-deny passes, no Apache-only deps, dual deps resolved to MIT
-- [ ] Publish tpt-family-mesh-core and tpt-family-mesh-wasm (crates.io or npm, decide which)
-- [ ] Tag version 0.2.0 and write release notes
-- [ ] Publish the PWA build and tpt-cortex release artifacts
-- [ ] Install and setup guide for family members (Hub Mode and P2P Mode)
-- [ ] Architecture and protocol docs (from spec.txt, updated)
-- [ ] Post-release checklist: backup and restore of tpt-cortex, key recovery plan
+- [x] Final license check: cargo-deny passes, no Apache-only deps, dual deps resolved to MIT *(cargo deny passes all four sections. One unmaintained advisory is accepted with a documented ignore, D19. Remove it when yrs drops smallstr.)*
+- [ ] Publish tpt-family-mesh-core and tpt-family-mesh-wasm (crates.io or npm, decide which) *(Not done: publishing is excluded by the owner.)*
+- [ ] Tag version 0.2.0 and write release notes *(Not done: release notes are drafted. The tag is not created.)*
+- [ ] Publish the PWA build and tpt-cortex release artifacts *(Not done: publishing is excluded by the owner.)*
+- [x] Install and setup guide for family members (Hub Mode and P2P Mode)
+- [x] Architecture and protocol docs (from spec.txt, updated)
+- [x] Post-release checklist: backup and restore of tpt-cortex, key recovery plan

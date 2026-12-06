@@ -344,6 +344,277 @@ pub fn magic_link_decode(link: &str) -> Result<MagicLinkPayload, JsError> {
     })
 }
 
+// ---------- channel-0 presence ----------
+
+/// Encode a heartbeat (tag 3, u32 sequence). Send it on channel 0.
+#[wasm_bindgen(js_name = encodeHeartbeat)]
+pub fn encode_heartbeat(sequence: u32) -> Vec<u8> {
+    core::presence::encode_heartbeat(sequence)
+}
+
+/// Decode a heartbeat and return its sequence. Throws for any other message,
+/// so the caller can ignore channel-0 messages it does not own.
+#[wasm_bindgen(js_name = decodeHeartbeat)]
+pub fn decode_heartbeat(bytes: &[u8]) -> Result<u32, JsError> {
+    core::presence::decode_heartbeat(bytes).map_err(js_err)
+}
+
+/// Per-peer online/offline tracking. Time is passed in as milliseconds from
+/// the caller (`Date.now()`), so the core never reads a clock.
+#[wasm_bindgen]
+pub struct PresenceTracker {
+    inner: core::presence::PresenceTracker,
+}
+
+#[wasm_bindgen]
+impl PresenceTracker {
+    /// `timeoutMs` defaults to 15000.
+    #[wasm_bindgen(constructor)]
+    pub fn new(timeout_ms: Option<f64>) -> PresenceTracker {
+        let timeout = timeout_ms.map_or(core::presence::DEFAULT_TIMEOUT_MS, to_ms);
+        PresenceTracker {
+            inner: core::presence::PresenceTracker::new(timeout),
+        }
+    }
+
+    /// Record a heartbeat. Returns true if this peer just came online.
+    #[wasm_bindgen(js_name = onHeartbeat)]
+    pub fn on_heartbeat(&mut self, peer: &str, sequence: u32, now_ms: f64) -> bool {
+        self.inner
+            .on_heartbeat(peer, sequence, to_ms(now_ms))
+            .is_some()
+    }
+
+    /// Advance the clock. Returns the peers that just went offline.
+    pub fn poll(&mut self, now_ms: f64) -> Vec<String> {
+        self.inner
+            .poll(to_ms(now_ms))
+            .into_iter()
+            .filter_map(|event| match event {
+                core::presence::PresenceEvent::Offline(peer) => Some(peer),
+                core::presence::PresenceEvent::Online(_) => None,
+            })
+            .collect()
+    }
+
+    #[wasm_bindgen(js_name = isOnline)]
+    pub fn is_online(&self, peer: &str) -> bool {
+        self.inner.is_online(peer)
+    }
+
+    #[wasm_bindgen(js_name = onlinePeers)]
+    pub fn online_peers(&self) -> Vec<String> {
+        self.inner.online_peers()
+    }
+
+    /// Forget a peer. Returns true if it was known.
+    pub fn remove(&mut self, peer: &str) -> bool {
+        self.inner.remove(peer)
+    }
+}
+
+// ---------- scheduler and blobs ----------
+
+/// Weighted fair queue over encoded frames (spec section 4.2).
+#[wasm_bindgen]
+pub struct Scheduler {
+    inner: core::Scheduler,
+}
+
+impl Default for Scheduler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen]
+impl Scheduler {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Scheduler {
+        Scheduler {
+            inner: core::Scheduler::new(),
+        }
+    }
+
+    /// Queue one encoded frame. Throws for a channel id outside 0-15.
+    pub fn enqueue(&mut self, channel_id: u8, frame: &[u8]) -> Result<(), JsError> {
+        self.inner
+            .enqueue(channel_id, frame.to_vec())
+            .map_err(js_err)
+    }
+
+    /// The next frame to send as `{ channelId, frame }`, where `frame` is a
+    /// Uint8Array of the encoded frame. Returns undefined when all queues are empty.
+    #[wasm_bindgen(js_name = nextFrame)]
+    pub fn next_frame(&mut self) -> JsValue {
+        match self.inner.next_frame() {
+            None => JsValue::UNDEFINED,
+            Some((channel_id, frame)) => {
+                let obj = js_sys::Object::new();
+                set_prop(&obj, "channelId", &JsValue::from(channel_id));
+                set_prop(&obj, "frame", &js_sys::Uint8Array::from(frame.as_slice()));
+                obj.into()
+            }
+        }
+    }
+
+    #[wasm_bindgen(js_name = isEmpty)]
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    pub fn pending(&self, channel_id: u8) -> usize {
+        self.inner.pending(channel_id)
+    }
+}
+
+/// Splits a blob into chunk payloads for channels 6-15.
+#[wasm_bindgen]
+pub struct BlobSender {
+    chunks: Vec<Vec<u8>>,
+}
+
+#[wasm_bindgen]
+impl BlobSender {
+    /// `blobId` must be 16 bytes. Chunks are built up front.
+    #[wasm_bindgen(constructor)]
+    pub fn new(blob_id: &[u8], data: &[u8]) -> Result<BlobSender, JsError> {
+        let id = blob_id_arg(blob_id)?;
+        Ok(BlobSender {
+            chunks: core::blob::chunk_blob(id, data).map_err(js_err)?,
+        })
+    }
+
+    #[wasm_bindgen(js_name = chunkCount)]
+    pub fn chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// The encoded chunk payload at `index`. Put it in a frame on channel 6-15.
+    pub fn chunk(&self, index: u32) -> Result<Vec<u8>, JsError> {
+        self.chunks
+            .get(index as usize)
+            .cloned()
+            .ok_or_else(|| JsError::new("chunk index out of range"))
+    }
+}
+
+/// Reassembles blobs received on channels 6-15. Transfers that go quiet for
+/// `timeoutMs` are dropped by `sweep`.
+#[wasm_bindgen]
+pub struct BlobReceiver {
+    table: core::transfer::BlobTable,
+}
+
+#[wasm_bindgen]
+impl BlobReceiver {
+    #[wasm_bindgen(constructor)]
+    pub fn new(timeout_ms: f64) -> BlobReceiver {
+        BlobReceiver {
+            table: core::transfer::BlobTable::new(to_ms(timeout_ms)),
+        }
+    }
+
+    /// Accept one chunk payload. Returns "duplicate" if the chunk was already
+    /// held, "complete" if this chunk finished the blob, else "partial".
+    #[wasm_bindgen(js_name = acceptPayload)]
+    pub fn accept_payload(&mut self, payload: &[u8], now_ms: f64) -> Result<String, JsError> {
+        let blob_id = core::blob::parse_chunk(payload).map_err(js_err)?.blob_id;
+        let accepted = self
+            .table
+            .accept_payload(payload, to_ms(now_ms))
+            .map_err(js_err)?;
+        Ok(match accepted {
+            core::blob::Accepted::Duplicate => "duplicate",
+            core::blob::Accepted::New => {
+                if self.table.get(&blob_id).is_some_and(|rx| rx.is_complete()) {
+                    "complete"
+                } else {
+                    "partial"
+                }
+            }
+        }
+        .to_string())
+    }
+
+    /// Verify the SHA-256 and return the blob. Throws if chunks are missing or
+    /// the hash differs. On success the transfer is released.
+    pub fn finish(&mut self, blob_id: &[u8], expected_sha256: &[u8]) -> Result<Vec<u8>, JsError> {
+        let id = blob_id_arg(blob_id)?;
+        let hash: [u8; 32] = expected_sha256
+            .try_into()
+            .map_err(|_| JsError::new("sha256 must be 32 bytes"))?;
+        let data = self
+            .table
+            .get(&id)
+            .ok_or_else(|| JsError::new("unknown blob"))?
+            .finish(&hash)
+            .map_err(js_err)?;
+        self.table.take(&id);
+        Ok(data)
+    }
+
+    /// True once every chunk of the blob is held. False if the blob is unknown.
+    #[wasm_bindgen(js_name = isComplete)]
+    pub fn is_complete(&self, blob_id: &[u8]) -> Result<bool, JsError> {
+        let id = blob_id_arg(blob_id)?;
+        Ok(self.table.get(&id).is_some_and(|rx| rx.is_complete()))
+    }
+
+    /// Chunk indices still missing for a blob. Empty if the blob is unknown.
+    #[wasm_bindgen(js_name = missingFor)]
+    pub fn missing_for(&self, blob_id: &[u8]) -> Result<Vec<u32>, JsError> {
+        let id = blob_id_arg(blob_id)?;
+        Ok(self
+            .table
+            .get(&id)
+            .map_or_else(Vec::new, |rx| rx.missing()))
+    }
+
+    /// Drop stale transfers. Returns how many were removed.
+    pub fn sweep(&mut self, now_ms: f64) -> usize {
+        self.table.sweep(to_ms(now_ms))
+    }
+}
+
+/// Encode a retransmit request for the missing chunk indices of one blob.
+#[wasm_bindgen(js_name = encodeRetransmit)]
+pub fn encode_retransmit(blob_id: &[u8], missing: &[u32]) -> Result<Vec<u8>, JsError> {
+    core::transfer::RetransmitRequest {
+        blob_id: blob_id_arg(blob_id)?,
+        missing: missing.to_vec(),
+    }
+    .encode()
+    .map_err(js_err)
+}
+
+/// Decode a retransmit request into `{ blobId: Uint8Array(16), missing: Uint32Array }`.
+/// Throws on bad lengths.
+#[wasm_bindgen(js_name = decodeRetransmit)]
+pub fn decode_retransmit(bytes: &[u8]) -> Result<JsValue, JsError> {
+    let req = core::transfer::RetransmitRequest::decode(bytes).map_err(js_err)?;
+    let obj = js_sys::Object::new();
+    set_prop(&obj, "blobId", &js_sys::Uint8Array::from(&req.blob_id[..]));
+    set_prop(&obj, "missing", &js_sys::Uint32Array::from(req.missing.as_slice()));
+    Ok(obj.into())
+}
+
+fn set_prop(obj: &js_sys::Object, key: &str, value: &JsValue) {
+    // Setting a plain data property on a fresh object cannot fail.
+    let _ = js_sys::Reflect::set(obj, &JsValue::from_str(key), value);
+}
+
+fn blob_id_arg(bytes: &[u8]) -> Result<[u8; core::blob::BLOB_ID_LEN], JsError> {
+    bytes
+        .try_into()
+        .map_err(|_| JsError::new("blob id must be 16 bytes"))
+}
+
+/// JavaScript numbers carry milliseconds. Negative and NaN values become 0.
+fn to_ms(value: f64) -> u64 {
+    value as u64
+}
+
 fn js_err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
 }

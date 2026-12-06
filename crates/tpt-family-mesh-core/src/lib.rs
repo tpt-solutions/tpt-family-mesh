@@ -20,6 +20,7 @@ pub mod magic_link;
 pub mod noise;
 pub mod ordering;
 pub mod passphrase;
+pub mod presence;
 pub mod scheduler;
 pub mod sync;
 pub mod transfer;
@@ -334,7 +335,7 @@ mod tests {
         let declared = (MAX_PAYLOAD + 1) as u16;
         let mut bytes = vec![1, 0, 0, 0, 0];
         bytes.extend_from_slice(&declared.to_be_bytes());
-        bytes.extend(std::iter::repeat(0).take(MAX_PAYLOAD + 1));
+        bytes.extend(std::iter::repeat_n(0, MAX_PAYLOAD + 1));
         assert_eq!(
             decode(&bytes),
             Err(FrameError::PayloadTooLarge(MAX_PAYLOAD + 1))

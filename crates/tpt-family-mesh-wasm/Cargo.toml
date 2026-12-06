@@ -12,8 +12,15 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-tpt-family-mesh-core = { path = "../tpt-family-mesh-core" }
+tpt-family-mesh-core = { path = "../tpt-family-mesh-core", version = "0.2.0-dev" }
 wasm-bindgen = { workspace = true }
+# MIT OR Apache-2.0; the MIT clause is used. Plain JS objects for returns.
+js-sys = "0.3"
 
 [lints]
 workspace = true
+
+# MIT OR Apache-2.0; the MIT clause is used. Browser tests only.
+[dev-dependencies]
+wasm-bindgen-test = "0.3"
+sha2 = "0.10"

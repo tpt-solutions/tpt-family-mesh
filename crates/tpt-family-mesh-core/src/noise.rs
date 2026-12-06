@@ -123,7 +123,7 @@ impl Handshake {
 
     fn build(identity: &Identity, initiator: bool) -> Result<Self, NoiseError> {
         let builder = Builder::new(PATTERN.parse().expect("valid pattern"))
-            .local_private_key(&identity.private);
+            .local_private_key(&identity.private)?;
         let state = if initiator {
             builder.build_initiator()?
         } else {
