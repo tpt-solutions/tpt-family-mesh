@@ -28,7 +28,7 @@ from each installed package directory. Nothing was installed or changed.
 **Errors (2 blocking categories):**
 
 1. `error[vulnerability]` RUSTSEC-2026-0620, `curve25519-dalek` 4.1.3. Path:
-   `curve25519-dalek` 4.1.3 → `snow` 0.9.7 → `tpt-family-mesh-core` → `tpt-family-mesh-wasm`.
+   `curve25519-dalek` 4.1.3 → `snow` 0.9.7 → `tpt-family-mesh-core` → `tpt-family-mesh-wasm`. (Resolved: the lock now has snow 0.10.3 and curve25519-dalek 5.1.0.)
    Shipped code: yes (core and wasm). Details and applicability are below.
 2. `error[unmaintained]` RUSTSEC-2026-0215, `smallstr` 0.3.1. Path:
    `smallstr` → `yrs` 0.18.8 → `tpt-family-mesh-core` → `tpt-family-mesh-wasm`.
@@ -59,7 +59,7 @@ from each installed package directory. Nothing was installed or changed.
 
 | ID | Crate | Kind | Shipped? | Applies to shipped code? |
 | --- | --- | --- | --- | --- |
-| RUSTSEC-2026-0620 | `curve25519-dalek` 4.1.3 (via `snow` 0.9.7) | vulnerability: wrong results from the AVX-512 scalar-multiplication backend | core and wasm | Not on the default builds. See the analysis below |
+| RUSTSEC-2026-0620 | RESOLVED (2026-12-07): `curve25519-dalek` now 5.1.0 via `snow` 0.10.3 (was 4.1.3 via `snow` 0.9.7) | vulnerability: wrong results from the AVX-512 scalar-multiplication backend | core and wasm | Not on the default builds. See the analysis below |
 | RUSTSEC-2026-0215 | `smallstr` 0.3.1 (via `yrs` 0.18.8) | unmaintained (allowed warning) | core and wasm | No known vulnerability. The crate will receive no fixes |
 
 The advisory output does not give a CVSS score for either one. Severity below is
@@ -243,7 +243,7 @@ the read-only commands above if needed.
 
 1. Fix the wasm path dependency version (`crates/tpt-family-mesh-wasm/Cargo.toml:15`).
    This clears the `bans` failure and is needed for publishing.
-2. Decide whether to accept RUSTSEC-2026-0620 until `snow` releases a fix, and record
+2. RUSTSEC-2026-0620 is resolved by the snow 0.10.3 bump (decided 2026-12-07; see docs/decisions.md D16). The text below records the earlier analysis. Previously: decide whether to accept it until `snow` releases a fix, and record
    the decision in `docs/decisions.md`. The analysis above says it is not reachable in
    the shipped wasm build.
 3. Track `yrs` for RUSTSEC-2026-0215. No action is possible now.

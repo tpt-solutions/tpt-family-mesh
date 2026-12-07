@@ -233,12 +233,7 @@ mod tests {
 
     #[test]
     fn bad_base_addresses_are_rejected() {
-        for base in [
-
-            "https://",
-            "https://a#b",
-            "https://a b",
-        ] {
+        for base in ["https://", "https://a#b", "https://a b"] {
             assert_eq!(
                 encode(base, SdpKind::Offer, &sdp()),
                 Err(LinkError::BadBase),

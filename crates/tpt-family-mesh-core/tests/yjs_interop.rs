@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use tpt_family_mesh_core::sync::apply_update;
 use yrs::types::Value;
-use yrs::{Any, Array, Doc, Map, ReadTxn, StateVector, Transact, Update};
 use yrs::updates::decoder::Decode;
+use yrs::{Any, Array, Doc, Map, ReadTxn, StateVector, Transact, Update};
 
 const YRS_CLIENT_ID: u64 = 0x1F2E_3D4C;
 

@@ -214,8 +214,14 @@ mod tests {
         let mut bytes = encode_heartbeat(5);
         bytes[0] = 1; // a Yjs state-vector tag on channel 0
         assert_eq!(decode_heartbeat(&bytes), Err(PresenceError::UnknownTag(1)));
-        assert_eq!(decode_heartbeat(&[0, 0, 0, 0, 0]), Err(PresenceError::UnknownTag(0)));
-        assert_eq!(decode_heartbeat(&[255, 0, 0, 0, 0]), Err(PresenceError::UnknownTag(255)));
+        assert_eq!(
+            decode_heartbeat(&[0, 0, 0, 0, 0]),
+            Err(PresenceError::UnknownTag(0))
+        );
+        assert_eq!(
+            decode_heartbeat(&[255, 0, 0, 0, 0]),
+            Err(PresenceError::UnknownTag(255))
+        );
     }
 
     #[test]

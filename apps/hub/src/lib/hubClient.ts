@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Hub Mode client (spec 7.1): one WebSocket to tpt-cortex's /mesh endpoint,
 // with reconnect and exponential backoff.
-import { hubToken } from './hubAuth';
+import { hubToken, isChallengeNonce } from './hubAuth';
 
 export type HubEvent =
   | { type: 'online'; peers: string[] }
@@ -58,13 +58,7 @@ export class HubClient {
   private connect(): void {
     const ws = new WebSocket(this.opts.url);
     this.ws = ws;
-    ws.onopen = () => {
-      hubToken(this.opts.familyKey, this.opts.peerId)
-        .then((token) => {
-          ws.send(JSON.stringify({ type: 'register', peer_id: this.opts.peerId, token }));
-        })
-        .catch(() => ws.close());
-    };
+    // The server speaks first with a challenge. We register only after it arrives.
     ws.onmessage = (e) => this.handle(String(e.data));
     ws.onclose = () => {
       if (this.ws === ws) this.ws = undefined;
@@ -81,6 +75,17 @@ export class HubClient {
       return;
     }
     switch (msg.type) {
+      case 'challenge':
+        if (!isChallengeNonce(msg.nonce)) {
+          this.ws?.close();
+          return;
+        }
+        hubToken(this.opts.familyKey, this.opts.peerId, msg.nonce)
+          .then((token) => {
+            this.ws?.send(JSON.stringify({ type: 'register', peer_id: this.opts.peerId, token }));
+          })
+          .catch(() => this.ws?.close());
+        break;
       case 'registered':
         this.attempts = 0;
         this.opts.onEvent({ type: 'online', peers: (msg.peers as string[]) ?? [] });

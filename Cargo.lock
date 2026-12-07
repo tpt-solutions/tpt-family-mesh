@@ -1269,6 +1269,7 @@ version = "0.2.0-dev"
 dependencies = [
  "bytes",
  "futures-util",
+ "getrandom 0.2.17",
  "hmac",
  "http-body-util",
  "hyper",

@@ -61,7 +61,8 @@ export const trustStore = {
 
 /** Peer label (hub peer id) to the key last approved under that label. */
 export const labelKeyStore = {
-  load: async (): Promise<Record<string, string>> => (await get<Record<string, string>>('labelKeys')) ?? {},
+  load: async (): Promise<Record<string, string>> =>
+    (await get<Record<string, string>>('labelKeys')) ?? {},
   save: (map: Record<string, string>) => put('labelKeys', map),
 };
 
@@ -84,6 +85,14 @@ export const settings = {
   },
   set familyKey(v: string) {
     localStorage.setItem('tpt.familyKey', v);
+  },
+  /** Optional ICE servers as JSON text. Parsed by iceConfig.ts. */
+  get iceServersText(): string {
+    return localStorage.getItem('tpt.iceServers') ?? '';
+  },
+  set iceServersText(v: string) {
+    if (v.trim() === '') localStorage.removeItem('tpt.iceServers');
+    else localStorage.setItem('tpt.iceServers', v);
   },
   get mode(): HubMode {
     const v = localStorage.getItem('tpt.mode');

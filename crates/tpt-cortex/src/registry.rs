@@ -69,7 +69,11 @@ impl Registry {
     /// Add a peer and tell everyone else. A previous connection for the same
     /// peer id is told it was replaced, then dropped. Returns the session id for
     /// this connection (pass it back to `unregister`) and the other peers' ids.
-    pub fn register(&self, peer_id: &str, outbox: Outbox) -> Result<(u64, Vec<String>), RegisterError> {
+    pub fn register(
+        &self,
+        peer_id: &str,
+        outbox: Outbox,
+    ) -> Result<(u64, Vec<String>), RegisterError> {
         let mut inner = self.lock();
         let replacing = inner.peers.contains_key(peer_id);
         if !replacing && inner.peers.len() >= self.max_peers {
@@ -77,7 +81,10 @@ impl Registry {
         }
         inner.next_session += 1;
         let session = inner.next_session;
-        if let Some(old) = inner.peers.insert(peer_id.to_string(), Entry { session, outbox }) {
+        if let Some(old) = inner
+            .peers
+            .insert(peer_id.to_string(), Entry { session, outbox })
+        {
             // Best effort. The old connection is closing either way.
             let _ = old.outbox.try_send(ServerMsg::Error {
                 message: "replaced by a newer connection".into(),
@@ -93,7 +100,10 @@ impl Registry {
     /// `session`, so a replaced connection cannot remove its successor.
     pub fn unregister(&self, peer_id: &str, session: u64) {
         let mut inner = self.lock();
-        let owns = inner.peers.get(peer_id).is_some_and(|e| e.session == session);
+        let owns = inner
+            .peers
+            .get(peer_id)
+            .is_some_and(|e| e.session == session);
         if owns {
             inner.peers.remove(peer_id);
             let list = sorted_ids(&inner.peers);
@@ -160,7 +170,10 @@ mod tests {
         let (a_tx, mut a_rx) = chan();
         let (b_tx, _b_rx) = chan();
         assert_eq!(r.register("alice", a_tx).unwrap().1, Vec::<String>::new());
-        assert_eq!(r.register("bob", b_tx).unwrap().1, vec!["alice".to_string()]);
+        assert_eq!(
+            r.register("bob", b_tx).unwrap().1,
+            vec!["alice".to_string()]
+        );
         match a_rx.try_recv().unwrap() {
             ServerMsg::Peers { peers } => assert_eq!(peers, vec!["bob".to_string()]),
             other => panic!("unexpected {other:?}"),
@@ -230,7 +243,10 @@ mod tests {
         let r = Registry::new(10);
         let (a, _ra) = chan();
         r.register("alice", a).unwrap();
-        assert_eq!(r.relay("alice", "ghost", json!({})), Err(RelayError::Offline));
+        assert_eq!(
+            r.relay("alice", "ghost", json!({})),
+            Err(RelayError::Offline)
+        );
     }
 
     #[test]

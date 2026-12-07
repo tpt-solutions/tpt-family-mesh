@@ -68,11 +68,23 @@
     <form onsubmit={connectHub}>
       <label>
         Your name on this network
-        <input data-testid="peer-name" bind:value={peerName} autocomplete="off" required pattern="[A-Za-z0-9_-]{'{1,64}'}" />
+        <input
+          data-testid="peer-name"
+          bind:value={peerName}
+          autocomplete="off"
+          required
+          pattern="[A-Za-z0-9_\-]{'{1,64}'}"
+        />
       </label>
       <label>
         Family key
-        <input data-testid="family-key" type="password" bind:value={familyKey} autocomplete="off" required />
+        <input
+          data-testid="family-key"
+          type="password"
+          bind:value={familyKey}
+          autocomplete="off"
+          required
+        />
       </label>
       <button type="submit" data-testid="connect-hub">Connect to hub</button>
     </form>
@@ -82,7 +94,11 @@
         {#each view.hubPeers as p (p)}
           <li>
             {p}
-            <button disabled={busy} data-testid="call-peer" onclick={() => run(() => mesh.callHubPeer(p))}>Call</button>
+            <button
+              disabled={busy}
+              data-testid="call-peer"
+              onclick={() => run(() => mesh.callHubPeer(p))}>Call</button
+            >
           </li>
         {:else}
           <li class="muted">No other devices online.</li>
@@ -95,54 +111,117 @@
 {#snippet p2pSection()}
   <section aria-labelledby="p2p-heading" class="card">
     <h2 id="p2p-heading">Direct link (no hub)</h2>
-    <p class="muted">Send an invite link to another device, then send back the reply link it gives you. Either can be a QR code.</p>
-    <button disabled={busy} data-testid="create-invite" onclick={() => run(() => mesh.createInvite())}>
+    <p class="muted">
+      Send an invite link to another device, then send back the reply link it gives you. Either can
+      be a QR code.
+    </p>
+    <button
+      disabled={busy}
+      data-testid="create-invite"
+      onclick={() => run(() => mesh.createInvite())}
+    >
       Create invite
     </button>
     {#if view.invite}
       <div class="share">
-        <textarea readonly rows="3" data-testid="invite-link" value={view.invite} aria-label="Invite link"></textarea>
+        <textarea
+          readonly
+          rows="3"
+          data-testid="invite-link"
+          value={view.invite}
+          aria-label="Invite link"
+        ></textarea>
         {#await qr(view.invite) then src}
-          <img alt="QR code for the invite link" src={src} width="240" height="240" data-testid="invite-qr" />
+          <img
+            alt="QR code for the invite link"
+            {src}
+            width="240"
+            height="240"
+            data-testid="invite-qr"
+          />
         {/await}
       </div>
     {/if}
 
-    <form onsubmit={(e) => { e.preventDefault(); run(() => mesh.acceptInvite(inviteIn)); }}>
+    <form
+      onsubmit={(e) => {
+        e.preventDefault();
+        run(() => mesh.acceptInvite(inviteIn));
+      }}
+    >
       <label>
         Paste an invite link
         <textarea rows="3" data-testid="accept-invite-input" bind:value={inviteIn}></textarea>
       </label>
       <button type="submit" disabled={busy} data-testid="accept-invite">Accept invite</button>
-      <button type="button" disabled={busy || scanTarget !== null} data-testid="scan-invite" onclick={() => (scanTarget = 'accept')}>Scan invite QR</button>
+      <button
+        type="button"
+        disabled={busy || scanTarget !== null}
+        data-testid="scan-invite"
+        onclick={() => (scanTarget = 'accept')}>Scan invite QR</button
+      >
     </form>
     {#if scanTarget === 'accept'}
       <div class="scan">
-        <video bind:this={videoEl} playsinline muted data-testid="scan-video" aria-label="Camera preview for scanning an invite"></video>
+        <video
+          bind:this={videoEl}
+          playsinline
+          muted
+          data-testid="scan-video"
+          aria-label="Camera preview for scanning an invite"
+        ></video>
         <button type="button" onclick={() => (scanTarget = null)}>Cancel scan</button>
       </div>
     {/if}
 
     {#if view.reply}
       <div class="share">
-        <textarea readonly rows="3" data-testid="reply-link" value={view.reply} aria-label="Reply link"></textarea>
+        <textarea
+          readonly
+          rows="3"
+          data-testid="reply-link"
+          value={view.reply}
+          aria-label="Reply link"
+        ></textarea>
         {#await qr(view.reply) then src}
-          <img alt="QR code for the reply link" src={src} width="240" height="240" data-testid="reply-qr" />
+          <img
+            alt="QR code for the reply link"
+            {src}
+            width="240"
+            height="240"
+            data-testid="reply-qr"
+          />
         {/await}
       </div>
     {/if}
 
-    <form onsubmit={(e) => { e.preventDefault(); run(() => mesh.completeInvite(replyIn)); }}>
+    <form
+      onsubmit={(e) => {
+        e.preventDefault();
+        run(() => mesh.completeInvite(replyIn));
+      }}
+    >
       <label>
         Paste the reply link
         <textarea rows="3" data-testid="complete-input" bind:value={replyIn}></textarea>
       </label>
       <button type="submit" disabled={busy} data-testid="complete-invite">Finish connection</button>
-      <button type="button" disabled={busy || scanTarget !== null} data-testid="scan-reply" onclick={() => (scanTarget = 'complete')}>Scan reply QR</button>
+      <button
+        type="button"
+        disabled={busy || scanTarget !== null}
+        data-testid="scan-reply"
+        onclick={() => (scanTarget = 'complete')}>Scan reply QR</button
+      >
     </form>
     {#if scanTarget === 'complete'}
       <div class="scan">
-        <video bind:this={videoEl} playsinline muted data-testid="scan-video" aria-label="Camera preview for scanning a reply"></video>
+        <video
+          bind:this={videoEl}
+          playsinline
+          muted
+          data-testid="scan-video"
+          aria-label="Camera preview for scanning a reply"
+        ></video>
         <button type="button" onclick={() => (scanTarget = null)}>Cancel scan</button>
       </div>
     {/if}

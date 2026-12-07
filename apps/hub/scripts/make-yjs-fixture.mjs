@@ -11,7 +11,9 @@ doc.transact(() => {
   doc.getArray('messages').push(['hello from js', 'second line']);
   doc.getMap('lists').set('groceries', 'oat milk');
 });
-const dir = fileURLToPath(new URL('../../../crates/tpt-family-mesh-core/tests/fixtures/yjs/', import.meta.url));
+const dir = fileURLToPath(
+  new URL('../../../crates/tpt-family-mesh-core/tests/fixtures/yjs/', import.meta.url),
+);
 await mkdir(dir, { recursive: true });
 await writeFile(dir + 'js-state.bin', Y.encodeStateAsUpdate(doc));
 console.log('wrote', dir + 'js-state.bin');

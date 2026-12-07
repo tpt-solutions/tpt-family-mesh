@@ -57,7 +57,9 @@ PWA reads it through the Hub.
 
 A family key, 32 bytes, held by tpt-cortex (env `TPT_CORTEX_KEY` as 64 hex
 characters, or `--key-file`). A peer proves the key with
-`token = hex(HMAC-SHA256(key, peer_id))`. Comparison is constant-time.
+`token = hex(HMAC-SHA256(key, peer_id || 0x00 || nonce))`, where the nonce is a one-time
+challenge from the server (see C2, challenge-response). Comparison is constant-time.
+The earlier peer-id-only token is removed.
 tpt-cortex refuses to start without a key unless `--insecure-no-auth` is given,
 for local development only.
 
@@ -87,8 +89,18 @@ of the spec's named licenses, so the spec should be amended to match.
   instruction to follow recommendations. It is still flagged for your review. The
   Apache-2.0 packages in the npm tree are build-time only (`aria-query`,
   `axobject-query`). A bundle scan found none of them in `dist/`.
+- **Owner decision (2026-12-07):** approved. Apache-2.0 and MPL-2.0 are allowed for
+  dev-only tooling that is never shipped. This covers Playwright (Apache-2.0),
+  `@axe-core/playwright` and `axe-core` (MPL-2.0), build-time `lightningcss`
+  (MPL-2.0), and `aria-query` and `axobject-query` (Apache-2.0). The shipped
+  dependency rules are unchanged. `spec.txt` carries the amendment, and
+  `docs/licensing.md` lists the packages.
 
 ## D9. Identity private key in IndexedDB, unencrypted (2026-12-04)
+
+**Scope (corrected 2026-12-07):** this entry covers the identity key only. App data
+at rest is plaintext, except vault entries, as recorded in D17. The earlier wording
+implied that all family data at rest was encrypted in the vault. That was wrong.
 
 **Question:** should the Noise static private key be encrypted with the vault
 passphrase, or stored in the clear?
@@ -98,9 +110,9 @@ passphrase, or stored in the clear?
 
 **Why:** the key authenticates a device to its peers. Encrypting it with a
 passphrase would make every app launch ask for the passphrase, which is the
-friction this design avoids. Family data at rest is encrypted separately, in the
-vault (Argon2id plus XChaCha20-Poly1305, see `spec.txt`). A stolen device
-profile can impersonate the device on the mesh, which is the same exposure as
+friction this design avoids. Vault entries are encrypted separately (Argon2id plus
+XChaCha20-Poly1305, see `spec.txt`). Chat, lists, calendar and album data are not
+encrypted at rest (D17). A stolen device profile can impersonate the device on the mesh, which is the same exposure as
 any browser-stored credential. Revoking a device means removing its key from
 every peer's trust list.
 
@@ -204,6 +216,10 @@ decisions. It does not settle them. Each needs the owner's choice before 0.2.0.
    `snow`, not reachable in the wasm build) and RUSTSEC-2026-0215 (through `yrs`,
    unmaintained) until upstream releases fix them.
 
+**Status (2026-12-07):** 1 (S6) is resolved by correcting D9 and recording the plaintext scope in D17. 2 (N4) is accepted as per-device revocation with a runbook (D18). 3 (C2) is done: challenge-response on the hub. 4 (C1) and 5 (X1) are done in earlier work. 6 (V3) is done: entries and the check record are bound to AAD. 7 is split: RUSTSEC-2026-0215 (smallstr) is accepted in D19. RUSTSEC-2026-0620 (snow) is resolved, not accepted: the lock file has snow 0.10.3 and curve25519-dalek 5.1.0, outside the affected 4.0.0 to 4.1.3 range, and `cargo deny` passes with no ignore for it. docs/dependency-audit.md still described snow 0.9.7 and is corrected.
+
+**Passphrase change (item 2, decided 2026-12-07):** `reencrypt_all` now binds each item to its entry id as associated data, matching the vault. Items are passed as `(id, sealed)` pairs, and an item presented under another id is refused. No caller exists in the PWA yet.
+
 ## D17. App data at rest in IndexedDB is not encrypted (2026-12-07)
 
 **Found in:** the security review (docs/security-review.md, S6).
@@ -230,6 +246,9 @@ key can register a new peer name and ask to join. The approval gate still needs 
 person to approve a new key, so the key holder cannot silently receive data. To
 cut off a device for good, rotate the family key (docs/backup-and-recovery.md)
 and approve the remaining devices again.
+
+**Status (2026-12-07):** accepted for 0.2.0. Runbook:
+[docs/backup-and-recovery.md, section 4, Family key rotation](backup-and-recovery.md#4-family-key-rotation).
 
 ## D19. Accept the unmaintained smallstr advisory until a yrs migration (2026-12-07)
 

@@ -44,7 +44,8 @@ PWA A                       tpt-cortex                     PWA B
  |  load wasm, identity      |                               |
  |  (IndexedDB 'identity')   |                               |
  |-- ws(s)://host/mesh ----->|                               |
- |-- register {id, token} -->|  verify HMAC(key, id)         |
+ |<-- challenge {nonce} -------|                               |
+ |-- register {id, token} -->|  verify HMAC(key, id||nonce)  |
  |<-- registered {peers} ----|                               |
  |                           |<-- ws, register ------------- |
  |                           |--- peers {A, ...} ----------->|
@@ -66,8 +67,9 @@ Steps in the PWA (`apps/hub/src/lib`):
 2. `connectHub(peerId, familyKey)` (`mesh.ts`) stores the peer id and family key in
    localStorage and starts `HubClient` (`hubClient.ts`). `HubClient` opens
    `wss://` or `ws://` to `/mesh` on the same origin.
-3. On open, `hubAuth.ts` computes `hex(HMAC-SHA256(familyKey, peerId))` with Web
-   Crypto and sends `register`. On `registered` the PWA knows the online peers.
+3. On open, the server sends a one-time `challenge` with a 32-byte nonce. `hubAuth.ts`
+   computes `hex(HMAC-SHA256(familyKey, peerId || 0x00 || nonce))` with Web Crypto and sends
+   `register`. A captured token is useless on any other connection. On `registered` the PWA knows the online peers.
 4. `callHubPeer(peer)` creates an initiator `PeerLink`, creates the offer, and sends it
    as a `signal`. ICE candidates are sent as they are found (`mesh.ts`, `onIceCandidate`).
 5. The other side's `onHubSignal` creates a responder `PeerLink`, accepts the offer, and

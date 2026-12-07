@@ -238,6 +238,18 @@ Open **Settings**, find the device under **Trusted devices**, and press **Revoke
 Revoke acts only on the device where you press it. To remove a device from the family,
 revoke it on **every** other device.
 
+## Protect the devices
+
+Only vault entries are encrypted inside the app (see `docs/decisions.md`, D9 and
+D17). Chat, lists, calendar and album data, and the device's identity key, sit in
+the browser's storage in plain form. Anyone who can read the device's disk can read
+them. Turn on full-disk encryption on every device that runs the app:
+
+- Windows: BitLocker (or Device Encryption on Windows 11 Home).
+- macOS: FileVault.
+- Linux: LUKS, at install time.
+- Android and iOS: enable device encryption, which is on by default on current versions. Set a screen lock.
+
 ## If a device is lost or stolen
 
 Follow the runbook in `docs/backup-and-recovery.md`, section "Lost device". In short:

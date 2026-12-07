@@ -260,6 +260,18 @@ impl VaultKey {
     pub fn open(&self, sealed: &[u8]) -> Result<Vec<u8>, JsError> {
         core::vault::open(&self.inner, sealed).map_err(js_err)
     }
+
+    /// Seal with associated data. Opening requires the same `aad`.
+    #[wasm_bindgen(js_name = sealAad)]
+    pub fn seal_aad(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.inner.seal_with_aad(plaintext, aad).map_err(js_err)
+    }
+
+    /// Open a message sealed with `sealAad`. Fails if `aad` differs.
+    #[wasm_bindgen(js_name = openAad)]
+    pub fn open_aad(&self, sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.inner.open_with_aad(sealed, aad).map_err(js_err)
+    }
 }
 
 /// Result of the passphrase check.
@@ -565,10 +577,7 @@ impl BlobReceiver {
     #[wasm_bindgen(js_name = missingFor)]
     pub fn missing_for(&self, blob_id: &[u8]) -> Result<Vec<u32>, JsError> {
         let id = blob_id_arg(blob_id)?;
-        Ok(self
-            .table
-            .get(&id)
-            .map_or_else(Vec::new, |rx| rx.missing()))
+        Ok(self.table.get(&id).map_or_else(Vec::new, |rx| rx.missing()))
     }
 
     /// Drop stale transfers. Returns how many were removed.
@@ -595,7 +604,11 @@ pub fn decode_retransmit(bytes: &[u8]) -> Result<JsValue, JsError> {
     let req = core::transfer::RetransmitRequest::decode(bytes).map_err(js_err)?;
     let obj = js_sys::Object::new();
     set_prop(&obj, "blobId", &js_sys::Uint8Array::from(&req.blob_id[..]));
-    set_prop(&obj, "missing", &js_sys::Uint32Array::from(req.missing.as_slice()));
+    set_prop(
+        &obj,
+        "missing",
+        &js_sys::Uint32Array::from(req.missing.as_slice()),
+    );
     Ok(obj.into())
 }
 

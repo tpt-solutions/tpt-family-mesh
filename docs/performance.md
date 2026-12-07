@@ -74,5 +74,47 @@ that wasm-pack fetched for Chrome 158.
 frames, blob chunks, retransmit requests, heartbeats, magic-link payloads and
 SDP text. It takes about 0.3 s in debug.
 
-**cargo-fuzz was not run.** It needs nightly and a libFuzzer setup. This is a
-deterministic smoke test, not coverage-guided fuzzing.
+**cargo-fuzz was not run.** It needs nightly and a libFuzzer setup, and the
+MSVC toolchain on this machine does not provide one. This is a deterministic
+smoke test, not coverage-guided fuzzing.
+
+Soak runs, all passing. Set `TPT_FUZZ_SCALE` to multiply every iteration count:
+
+| Run | Iterations (multiplier) | Result |
+|---|---|---|
+| `cargo test` (debug) | 1x | pass, 0.3 s |
+| `TPT_FUZZ_SCALE=50 cargo test --release` | 50x | pass, 3.5 s |
+| `TPT_FUZZ_SCALE=1000 cargo test --release` | 1000x | pass, 101 s |
+
+## Batching windows (spec 8)
+
+- Unit, fake clock (`apps/hub/tests/unit/syncDoc.test.ts`): lists hold an edit
+  for exactly 50 ms, calendar for exactly 500 ms, chat flushes on the next tick,
+  and edits inside one window leave as one update.
+- Browser (`apps/hub/tests/e2e/mesh.spec.ts`, "measured in the browser"): the
+  sender's clock is frozen after pairing. An edit is not visible to the peer at
+  49 ms (lists) or 499 ms (calendar), and is visible at 50 ms or 500 ms.
+
+## Large photo in transit (browser)
+
+The E2E photo tests use a 1200 px random-noise PNG, which is over 5 MiB. The
+transfer completes at full size with a checksum. Chat sent during the transfer
+arrives in under 10 s, as asserted in the E2E test.
+
+## Vault key derivation under emulated slow CPUs (EMULATED, not a phone)
+
+Measured by `apps/hub/tests/e2e/argon2-timing.spec.ts`. The browser's CPU
+throttling (CDP `Emulation.setCPUThrottlingRate`) slows the page by a fixed factor.
+This approximates a slower CPU. **These are not measurements on a phone.** Real
+low-end phones still need a physical test (todo.md, Argon2 timing item).
+
+| CPU slowdown (emulated) | Derive time (Chromium, this machine) |
+|---|---|
+| 1x (none) | 27 ms |
+| 4x | 102 ms |
+| 6x | 171 ms |
+
+Parameters are unchanged: Argon2id, 19 MiB, t=2, p=1. Throttling does not slow
+every part of the computation equally, so these figures are a rough guide only.
+The 6x figure is still far below a second, so the current parameters are not
+too heavy for a phone-class CPU. Revisit them after a physical test.

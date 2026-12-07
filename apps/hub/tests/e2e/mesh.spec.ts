@@ -79,7 +79,8 @@ async function noisePng(page: Page, edge: number): Promise<Buffer> {
     const blob: Blob = await new Promise((r) => c.toBlob((b) => r(b!), 'image/png'));
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let bin = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   }, edge);
   return Buffer.from(b64, 'base64');
@@ -289,12 +290,15 @@ test('the vault keeps plaintext off the wire and out of IndexedDB', async ({ bro
   expect(leaked).toEqual([]);
 });
 
-test('a photo reaches another device at full size, in chunks, with a checksum', async ({ browser }) => {
+test('a photo reaches another device at full size, in chunks, with a checksum', async ({
+  browser,
+}) => {
   const alice = await openDevice(browser);
   const bob = await openDevice(browser);
   await pairOnHub(alice, bob);
 
   const png = await noisePng(alice, 1200);
+  expect(png.byteLength).toBeGreaterThan(5 * 1024 * 1024);
   await tab(alice, 'album');
   await alice.getByTestId('album-input').setInputFiles({
     name: 'noise.png',
@@ -315,9 +319,12 @@ test('chat stays responsive while a large photo is in transit', async ({ browser
   const bob = await openDevice(browser);
   await pairOnHub(alice, bob);
 
-  const png = await noisePng(alice, 1000);
+  const png = await noisePng(alice, 1200);
+  expect(png.byteLength).toBeGreaterThan(5 * 1024 * 1024);
   await tab(alice, 'album');
-  await alice.getByTestId('album-input').setInputFiles({ name: 'big.png', mimeType: 'image/png', buffer: png });
+  await alice
+    .getByTestId('album-input')
+    .setInputFiles({ name: 'big.png', mimeType: 'image/png', buffer: png });
   await expect(alice.getByTestId('photo')).toHaveCount(1, { timeout: 30_000 });
   await tab(bob, 'album');
   await expect(bob.getByTestId('photo')).toHaveCount(1, { timeout: 20_000 });
@@ -469,8 +476,79 @@ test('every app fits a phone-width screen without horizontal scrolling', async (
   await expect(page.getByTestId('fingerprint')).toContainText('This device:');
   for (const name of ['connect', 'chat', 'lists', 'calendar', 'album', 'vault', 'settings']) {
     await tab(page, name);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
     expect(overflow, `${name} overflows horizontally`).toBeLessThanOrEqual(1);
     await expect(page.getByRole('heading', { level: 2 }).first()).toBeVisible();
   }
+});
+
+/**
+ * The batching windows in a real browser (spec 8). The sender's clock is
+ * frozen after pairing, so its batch timer fires only when the test says so.
+ * The receiver's clock is real. The edit must not arrive before the window
+ * closes, and must arrive once it does.
+ */
+test('lists flush at 50 ms and calendar at 500 ms, measured in the browser', async ({
+  browser,
+}) => {
+  const alice = await openDevice(browser);
+  const bob = await openDevice(browser);
+  await pairOnHub(alice, bob);
+
+  await tab(alice, 'lists');
+  await alice.getByTestId('new-list-name').fill('Window');
+  await alice.getByRole('button', { name: 'Create list' }).click();
+  await tab(bob, 'lists');
+  await expect(bob.getByRole('heading', { name: 'Window' })).toBeVisible({ timeout: 20_000 });
+
+  await alice.clock.install();
+  await alice.clock.pauseAt(new Date(Date.now() + 60_000));
+
+  await tab(alice, 'lists');
+  await alice.getByPlaceholder('Add an item').first().fill('timed oat');
+  await alice.getByRole('button', { name: 'Add', exact: true }).first().click();
+
+  await alice.clock.runFor(49);
+  await bob.waitForTimeout(500);
+  await expect(bob.getByText('timed oat')).toHaveCount(0);
+  await alice.clock.runFor(1);
+  await expect(bob.getByText('timed oat')).toBeVisible({ timeout: 20_000 });
+
+  await alice.clock.install();
+  await alice.clock.pauseAt(new Date(Date.now() + 60_000));
+  await tab(alice, 'calendar');
+  await alice.getByTestId('event-title').fill('Timed event');
+  await alice.getByTestId('event-start').fill('2027-02-01T09:00');
+  await alice.getByTestId('event-end').fill('2027-02-01T10:00');
+  await alice.getByTestId('event-save').click();
+
+  await alice.clock.runFor(499);
+  await bob.waitForTimeout(500);
+  await tab(bob, 'calendar');
+  await expect(bob.getByTestId('event-list')).not.toContainText('Timed event');
+  await alice.clock.runFor(1);
+  await expect(bob.getByTestId('event-list')).toContainText('Timed event', { timeout: 20_000 });
+});
+
+test('relay servers are validated, saved, and kept across a reload', async ({ browser }) => {
+  const alice = await openDevice(browser);
+  await tab(alice, 'settings');
+  const box = alice.getByTestId('ice-servers');
+
+  await box.fill('[{"urls":"turn:turn.example.net:3478"}]');
+  await alice.getByTestId('ice-save').click();
+  await expect(alice.getByTestId('ice-status')).toContainText('needs a username and credential');
+
+  await box.fill(
+    '[{"urls":"turn:turn.example.net:3478","username":"family","credential":"secret"}]',
+  );
+  await alice.getByTestId('ice-save').click();
+  await expect(alice.getByTestId('ice-status')).toContainText('Saved 1 relay server');
+
+  await alice.reload();
+  await expect(alice.getByTestId('fingerprint')).toContainText('This device:');
+  await tab(alice, 'settings');
+  await expect(alice.getByTestId('ice-servers')).toHaveValue(/turn\.example\.net/);
 });

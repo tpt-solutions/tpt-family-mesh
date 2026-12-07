@@ -10,6 +10,8 @@ import { fromHex, toHex } from './hex';
 
 export const AUTO_LOCK_MS = 5 * 60_000;
 const CHECK_PLAINTEXT = 'tpt-vault-check-v1';
+/** Associated data for the check record. Entries use their own id (decision D15). */
+const CHECK_AAD = 'tpt-vault-check';
 
 export interface EntryContent {
   title: string;
@@ -65,7 +67,7 @@ export class Vault {
     if (this.hasVault) throw new Error('the vault already exists');
     const salt = this.wasm.vaultNewSalt();
     const key = this.derive(passphrase, salt);
-    const check = key.seal(this.encoder.encode(CHECK_PLAINTEXT));
+    const check = key.sealAad(this.encoder.encode(CHECK_PLAINTEXT), this.encoder.encode(CHECK_AAD));
     this.doc.transact(() => {
       this.meta.set('salt', toHex(salt));
       this.meta.set('check', bytesToB64(check));
@@ -79,7 +81,10 @@ export class Vault {
     const salt = fromHex(this.meta.get('salt')!);
     const key = this.derive(passphrase, salt);
     try {
-      const plain = key.open(b64ToBytes(this.meta.get('check')!));
+      const plain = key.openAad(
+        b64ToBytes(this.meta.get('check')!),
+        this.encoder.encode(CHECK_AAD),
+      );
       if (this.decoder.decode(plain) !== CHECK_PLAINTEXT) throw new Error('bad check');
     } catch {
       key.free();
@@ -106,7 +111,11 @@ export class Vault {
   add(content: EntryContent): string {
     const key = this.requireKey();
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    const sealed = key.seal(this.encoder.encode(JSON.stringify(content)));
+    // The entry id is bound as associated data, so a ciphertext cannot be moved to another id.
+    const sealed = key.sealAad(
+      this.encoder.encode(JSON.stringify(content)),
+      this.encoder.encode(id),
+    );
     this.doc.transact(() => {
       this.entries.set(id, { ct: bytesToB64(sealed), created: Date.now() });
     });
@@ -136,7 +145,7 @@ export class Vault {
     const entry = this.entries.get(id);
     if (!entry) return undefined;
     try {
-      const plain = this.key.open(b64ToBytes(entry.ct));
+      const plain = this.key.openAad(b64ToBytes(entry.ct), this.encoder.encode(id));
       return JSON.parse(this.decoder.decode(plain)) as EntryContent;
     } catch {
       return undefined;

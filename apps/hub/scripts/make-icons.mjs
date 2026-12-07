@@ -31,7 +31,10 @@ try {
       </svg></body></html>`;
     await page.setViewportSize({ width: t.size, height: t.size });
     await page.setContent(html);
-    const png = await page.screenshot({ omitBackground: !t.background, clip: { x: 0, y: 0, width: t.size, height: t.size } });
+    const png = await page.screenshot({
+      omitBackground: !t.background,
+      clip: { x: 0, y: 0, width: t.size, height: t.size },
+    });
     await writeFile(fileURLToPath(new URL(`../public/${t.file}`, import.meta.url)), png);
     console.log('wrote', t.file, png.length, 'bytes');
   }

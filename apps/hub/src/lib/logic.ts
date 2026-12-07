@@ -14,16 +14,17 @@ export function deliveryState(receipts: Record<string, 'delivered' | 'read'>): D
   return 'sent';
 }
 
-export type KeyCheck =
-  | { kind: 'new' }
-  | { kind: 'same' }
-  | { kind: 'changed'; previous: string };
+export type KeyCheck = { kind: 'new' } | { kind: 'same' } | { kind: 'changed'; previous: string };
 
 /**
  * Compare the key a peer just proved with the key last approved under its label.
  * A label with no record is new. Without a label, there is nothing to compare.
  */
-export function checkLabelKey(known: Record<string, string>, label: string | undefined, hex: string): KeyCheck {
+export function checkLabelKey(
+  known: Record<string, string>,
+  label: string | undefined,
+  hex: string,
+): KeyCheck {
   if (!label) return { kind: 'new' };
   const previous = known[label];
   if (previous === undefined) return { kind: 'new' };
@@ -32,12 +33,20 @@ export function checkLabelKey(known: Record<string, string>, label: string | und
 }
 
 /** A peer is online when its last heartbeat is recent enough. */
-export function isOnline(lastSeenMs: number | undefined, nowMs: number, timeoutMs: number): boolean {
+export function isOnline(
+  lastSeenMs: number | undefined,
+  nowMs: number,
+  timeoutMs: number,
+): boolean {
   return lastSeenMs !== undefined && nowMs - lastSeenMs <= timeoutMs;
 }
 
 /** Keep the editing hints that are still fresh. */
-export function freshEditors<T extends { at: number }>(hints: Map<string, T>, nowMs: number, ttlMs: number): T[] {
+export function freshEditors<T extends { at: number }>(
+  hints: Map<string, T>,
+  nowMs: number,
+  ttlMs: number,
+): T[] {
   const out: T[] = [];
   for (const [key, hint] of hints) {
     if (nowMs - hint.at > ttlMs) hints.delete(key);

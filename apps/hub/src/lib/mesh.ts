@@ -6,7 +6,9 @@ import type { Identity, Trust } from '../wasm/tpt_family_mesh_wasm';
 import { loadMesh, type MeshModule } from './wasm';
 import { HubClient, type HubEvent } from './hubClient';
 import { PeerLink, type LinkState } from './peerLink';
+import { parseIceServers } from './iceConfig';
 import { identityStore, labelKeyStore, settings, trustStore, type HubMode } from './store';
+import { estimatePassphrase, type StrengthReport } from './passphrase';
 import { SyncedDoc, withTag } from './syncDoc';
 import { Album, type FullState, type PhotoMeta } from './album';
 import { Vault, type EntryRow } from './vault';
@@ -17,7 +19,6 @@ import {
   CALENDAR_CHANNEL,
   CHAT_CHANNEL,
   DOC_BATCH_MS,
-  HEARTBEAT_MS,
   LISTS_CHANNEL,
   LISTS_PRESENCE,
   PRESENCE_TIMEOUT_MS,
@@ -247,7 +248,10 @@ export class Mesh {
   async checkHub(): Promise<void> {
     let reachable = false;
     try {
-      const res = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HUB_CHECK_TIMEOUT_MS) });
+      const res = await fetch('/health', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(HUB_CHECK_TIMEOUT_MS),
+      });
       reachable = res.ok;
     } catch {
       reachable = false;
@@ -424,8 +428,12 @@ export class Mesh {
   }
 
   private saveTrust(): void {
-    trustStore.save([...this.trusted]).catch((err) => this.notify(`could not save trust: ${String(err)}`));
-    labelKeyStore.save(this.labelKeys).catch((err) => this.notify(`could not save names: ${String(err)}`));
+    trustStore
+      .save([...this.trusted])
+      .catch((err) => this.notify(`could not save trust: ${String(err)}`));
+    labelKeyStore
+      .save(this.labelKeys)
+      .catch((err) => this.notify(`could not save names: ${String(err)}`));
   }
 
   // ----- chat -----
@@ -543,7 +551,8 @@ export class Mesh {
   saveEvent(ev: { id?: string; title: string; start: string; end: string; notes: string }): void {
     const title = ev.title.trim().slice(0, 200);
     if (!title) throw new Error('an event needs a title');
-    if (!ev.start || !ev.end || ev.end < ev.start) throw new Error('the end must be after the start');
+    if (!ev.start || !ev.end || ev.end < ev.start)
+      throw new Error('the end must be after the start');
     const id = ev.id ?? randomId();
     this.calendar.transact((doc) =>
       doc.getMap<Omit<EventView, 'id'>>('events').set(id, {
@@ -580,12 +589,14 @@ export class Mesh {
   // ----- vault -----
 
   /** Strength from the core checker: 'weak', 'fair' or 'strong', with warnings. */
-  passphraseStrength(passphrase: string): { strength: string; warnings: string[] } {
-    const report = this.requireWasm().checkPassphrase(passphrase);
-    return { strength: report.strength, warnings: report.warnings };
+  passphraseStrength(passphrase: string): Promise<StrengthReport> {
+    return estimatePassphrase(this.requireWasm(), passphrase);
   }
 
-  vaultSetup(passphrase: string): void {
+  /** Creates the vault. Refuses a passphrase the estimator does not rate strong enough. */
+  async vaultSetup(passphrase: string): Promise<void> {
+    const report = await this.passphraseStrength(passphrase);
+    if (!report.ok) throw new Error('Choose a stronger passphrase. Use several unrelated words.');
     this.vault.setup(passphrase);
   }
 
@@ -693,7 +704,10 @@ export class Mesh {
       events,
       photos: this.album.photos,
       fullSize: Object.fromEntries(
-        this.album.photos.map((p) => [p.id, { state: this.album.stateOf(p.id), url: this.album.fullUrl(p.id) }]),
+        this.album.photos.map((p) => [
+          p.id,
+          { state: this.album.stateOf(p.id), url: this.album.fullUrl(p.id) },
+        ]),
       ),
       vault: vaultView,
       effectiveMode: this.effectiveMode(),
@@ -731,6 +745,7 @@ export class Mesh {
     const wasm = this.requireWasm();
     if (label) this.labels.set(id, label);
     const link = new PeerLink(id, initiator, {
+      rtcConfig: { iceServers: parseIceServers(settings.iceServersText).servers },
       mesh: wasm,
       identity: this.requireIdentity(),
       trust: this.requireTrust(),
@@ -848,7 +863,11 @@ export class Mesh {
   }
 
   private onEditing(body: Uint8Array): void {
-    const hint = JSON.parse(this.decoder.decode(body)) as { device: string; name: string; listId: string };
+    const hint = JSON.parse(this.decoder.decode(body)) as {
+      device: string;
+      name: string;
+      listId: string;
+    };
     if (typeof hint.listId !== 'string' || typeof hint.device !== 'string') return;
     this.editors.set(hint.device, { ...hint, at: Date.now() });
     this.refreshView();

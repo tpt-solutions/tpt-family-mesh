@@ -34,7 +34,13 @@
   <h2 id="lists-heading">Lists</h2>
   <form onsubmit={createList} class="row">
     <label class="sr-only" for="new-list">New list name</label>
-    <input id="new-list" data-testid="new-list-name" bind:value={newList} placeholder="New list, such as Groceries" autocomplete="off" />
+    <input
+      id="new-list"
+      data-testid="new-list-name"
+      bind:value={newList}
+      placeholder="New list, such as Groceries"
+      autocomplete="off"
+    />
     <button type="submit">Create list</button>
   </form>
 
@@ -43,27 +49,55 @@
       <article class="card" aria-labelledby={`list-${list.id}`} data-testid="list-card">
         <h3 id={`list-${list.id}`}>{list.name}</h3>
         {#if editorsFor(list.id).length > 0}
-          <p class="hint" data-testid="list-editors">{editorsFor(list.id).join(', ')} {editorsFor(list.id).length > 1 ? 'are' : 'is'} editing this list</p>
+          <p class="hint" data-testid="list-editors">
+            {editorsFor(list.id).join(', ')}
+            {editorsFor(list.id).length > 1 ? 'are' : 'is'} editing this list
+          </p>
         {/if}
-        <ul class="plain" onfocusin={() => (focused = list.id)} onfocusout={() => (focused = undefined)}>
+        <ul
+          class="plain"
+          onfocusin={() => (focused = list.id)}
+          onfocusout={() => (focused = undefined)}
+        >
           {#each list.items as item (item.id)}
             <li class="item">
               <label>
-                <input type="checkbox" checked={item.done} onchange={() => mesh.toggleItem(item.id)} />
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  onchange={() => mesh.toggleItem(item.id)}
+                />
                 <span class:done={item.done}>{item.text}</span>
               </label>
-              <button type="button" class="link" onclick={() => mesh.removeItem(item.id)} aria-label={`Remove ${item.text}`}>Remove</button>
+              <button
+                type="button"
+                class="link"
+                onclick={() => mesh.removeItem(item.id)}
+                aria-label={`Remove ${item.text}`}>Remove</button
+              >
             </li>
           {:else}
             <li class="muted">No items yet.</li>
           {/each}
         </ul>
-        <form onsubmit={(e) => addItem(e, list.id)} class="row" onfocusin={() => (focused = list.id)} onfocusout={() => (focused = undefined)}>
+        <form
+          onsubmit={(e) => addItem(e, list.id)}
+          class="row"
+          onfocusin={() => (focused = list.id)}
+          onfocusout={() => (focused = undefined)}
+        >
           <label class="sr-only" for={`draft-${list.id}`}>New item for {list.name}</label>
-          <input id={`draft-${list.id}`} bind:value={drafts[list.id]} placeholder="Add an item" autocomplete="off" />
+          <input
+            id={`draft-${list.id}`}
+            bind:value={drafts[list.id]}
+            placeholder="Add an item"
+            autocomplete="off"
+          />
           <button type="submit">Add</button>
         </form>
-        <button type="button" class="link danger" onclick={() => mesh.removeList(list.id)}>Delete list</button>
+        <button type="button" class="link danger" onclick={() => mesh.removeList(list.id)}
+          >Delete list</button
+        >
       </article>
     {:else}
       <p class="muted">No lists yet. Lists you create sync to every connected device.</p>

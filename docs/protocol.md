@@ -212,17 +212,24 @@ changing when this was written.
 JSON text frames over WebSocket. Source: `crates/tpt-cortex/src/protocol.rs`,
 `server.rs`, `registry.rs`, `auth.rs`.
 
+Connection flow (challenge-response, decision C2):
+
+1. The server sends a `challenge` frame first, before it reads anything.
+2. The client answers with `register`, carrying a token over that challenge's nonce.
+3. The server verifies the token and replies `registered`, or `error` and close.
+
 Client to server:
 
 | Type | Fields | Rules |
 | --- | --- | --- |
-| `register` | `peer_id`, `token` | Must be the first message, within 10 seconds |
+| `register` | `peer_id`, `token` | Must be the first message after the challenge, within 10 seconds of it. `token` is 64 lowercase hex characters (see Authentication) |
 | `signal` | `to`, `payload` | `payload` is opaque JSON. Its serialized size is at most 32 KiB |
 
 Server to client:
 
 | Type | Fields | When |
 | --- | --- | --- |
+| `challenge` | `nonce` | First frame on every new connection. `nonce` is 64 lowercase hex characters (32 random bytes) |
 | `registered` | `peer_id`, `peers` | After a successful `register` |
 | `peers` | `peers` | Whenever the online list changes (sent to every other peer) |
 | `signal` | `from`, `payload` | A relayed signal. The server sets `from` |
@@ -231,7 +238,8 @@ Server to client:
 Example frames:
 
 ```json
-{"type":"register","peer_id":"alice-phone","token":"<64 hex characters>"}
+{"type":"challenge","nonce":"<64 lowercase hex characters>"}
+{"type":"register","peer_id":"alice-phone","token":"<64 lowercase hex characters>"}
 {"type":"signal","to":"bob-laptop","payload":{"kind":"offer","sdp":"v=0..."}}
 {"type":"registered","peer_id":"alice-phone","peers":["bob-laptop"]}
 {"type":"signal","from":"alice-phone","payload":{"kind":"offer","sdp":"v=0..."}}
@@ -245,7 +253,7 @@ Limits:
 | Text message | 65,536 bytes (64 KiB) | `protocol.rs:18`, enforced at `server.rs:129-131` (WebSocket `max_message_size` and `max_frame_size`) |
 | Signal payload | 32,768 bytes (32 KiB), serialized | `protocol.rs:20`, `protocol.rs:84-91` |
 | Peer id | 1 to 64 characters, `[A-Za-z0-9_-]` | `protocol.rs:21, 63-74` |
-| Register timeout | 10 seconds | `server.rs:35` |
+| Register timeout | 10 seconds, counted from when the challenge is sent | `server.rs:35` |
 | Peers | 64 by default (`--max-peers`) | `registry.rs:23`, `main.rs:34` |
 | Outbox per connection | 64 messages. A full outbox returns "peer busy, retry" | `registry.rs:20`, `registry.rs:105-115` |
 | Rate | 50 text messages per second per connection. Going over closes the connection with "rate limit exceeded" | `server.rs:37, 222-233` |
@@ -260,16 +268,36 @@ Error messages the server sends (`protocol.rs:49-54`, `server.rs`):
 - `server is full`
 - Protocol errors: `malformed message`, `peer id must be 1-64 characters of a-z, A-Z, 0-9, _ or -`, `signal payload too large`
 
-Authentication (`crates/tpt-cortex/src/auth.rs`):
+Authentication (`crates/tpt-cortex/src/auth.rs`, `server.rs`). Challenge-response:
 
-- `token = hex(HMAC-SHA256(key, peer_id))`, lowercase hex, 64 characters (`auth.rs:58-62`).
-- The key is at least 32 bytes (`auth.rs:14, 45-50`). It is given as 64 hex characters in
-  `TPT_CORTEX_KEY`, or as the contents of `--key-file` (`main.rs:70-86`). Surrounding
-  whitespace is trimmed.
-- The comparison is constant-time (`auth.rs:65-68`).
-- The PWA computes the token with Web Crypto (`apps/hub/src/lib/hubAuth.ts:5-14`).
-  It does not use the wasm module.
-- Known weakness: the token has no nonce, so it can be replayed. See security-review C2.
+- On every new WebSocket connection, before reading anything, the server sends
+  `{"type":"challenge","nonce":"<64 lowercase hex>"}`. The nonce is 32 random bytes
+  from the OS CSPRNG (`getrandom`), new for each connection.
+- The client sends `{"type":"register","peer_id":"<id>","token":"<token>"}`, where
+
+  ```
+  token = hex(HMAC-SHA256(key, peer_id_bytes || 0x00 || nonce_raw_bytes))
+  ```
+
+  `peer_id_bytes` is the UTF-8 peer id. `nonce_raw_bytes` is the 32 bytes that the
+  nonce hex decodes to, not the hex text. Peer ids cannot contain 0x00
+  (`protocol.rs`), so the separator is unambiguous. `token` is lowercase hex, 64
+  characters.
+- The server recomputes the token and compares it in constant time (`subtle`).
+- The nonce is bound to its connection and is used once. A token made for one nonce
+  is refused on any other connection, and on the same connection with any other nonce.
+- The 10-second register timeout starts after the challenge is sent.
+- The retired scheme, `hex(HMAC-SHA256(key, peer_id))` with no nonce, is refused.
+  There is no fallback.
+- `--insecure-no-auth` skips the token check. It still sends a challenge, so the
+  protocol shape does not change.
+- Reason: the old token had no nonce. Anyone who saw one `register` frame (for
+  example in a proxy log) could register as that peer again, indefinitely. A
+  per-connection nonce makes each proof good for one connection only.
+- Key: at least 32 bytes. It is given as 64 hex characters in `TPT_CORTEX_KEY`, or as
+  the contents of `--key-file` (`main.rs:70-86`). Surrounding whitespace is trimmed.
+- The PWA computes the same token with Web Crypto in `apps/hub/src/lib/hubAuth.ts`
+  (`hubToken`). A PWA that still sends a peer-id-only token is refused.
 
 HTTP endpoints (`server.rs:69-82`):
 
@@ -321,6 +349,28 @@ Decoding errors (`magic_link.rs:29-66`): `BadBase`, `BadSdp`, `NoFragment`,
 `PayloadTooLarge`, `BadBase64`, `BadCompression`, `BadKind`.
 
 Payload size in practice was not measured in this review.
+
+## 9. Vault entry binding (tpt-vault)
+
+Source: `crates/tpt-family-mesh-core/src/vault.rs`, `VaultKey::seal_with_aad` and
+`open_with_aad`. The sealed format is `nonce (24) || ciphertext || tag (16)`, XChaCha20-Poly1305.
+The key comes from Argon2id (section 5 of the spec, `derive_key`).
+
+Associated data (AAD) rule. Each sealed item is sealed with AAD and must be opened
+with the same AAD. The AEAD authenticates the AAD without storing it. So a sealed item
+moved to another entry id fails to open.
+
+| Sealed item | AAD |
+| --- | --- |
+| Vault entry | UTF-8 bytes of the entry id |
+| Vault check record | UTF-8 bytes of `tpt-vault-check` |
+
+An empty AAD gives the same bytes as the no-AAD `seal` and `open` functions, which
+remain as wrappers. The wasm module exposes `VaultKey.sealAad(plaintext, aad)` and
+`VaultKey.openAad(sealed, aad)`, alongside the existing `seal` and `open`.
+
+Note: `passphrase::reencrypt_all` takes no AAD. Items sealed with AAD must be
+re-encrypted with their AAD, which the current function cannot do.
 
 ## Where to look when a number changes
 

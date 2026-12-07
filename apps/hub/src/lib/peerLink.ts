@@ -21,12 +21,7 @@ export const TAG_TRANSPORT = 0x02;
 export const MESH_CHANNEL_LABEL = 'mesh';
 
 export type LinkState =
-  | 'connecting'
-  | 'handshaking'
-  | 'awaiting-approval'
-  | 'ready'
-  | 'closed'
-  | 'failed';
+  'connecting' | 'handshaking' | 'awaiting-approval' | 'ready' | 'closed' | 'failed';
 
 export interface LinkEvents {
   onState(link: PeerLink): void;
@@ -186,7 +181,8 @@ export class PeerLink {
         // The peer may finish before we approve it. Hold its sealed frames, in
         // order, and open them only once this side approves. Nothing is delivered
         // to the app before that. The queue is bounded.
-        if (this.state !== 'awaiting-approval') throw new Error('transport message before handshake');
+        if (this.state !== 'awaiting-approval')
+          throw new Error('transport message before handshake');
         this.heldInbound.push(body.slice());
         this.heldBytes += body.length;
         if (this.heldBytes > MAX_HELD_BYTES) throw new Error('too much data before approval');

@@ -26,7 +26,7 @@
 
 <section aria-labelledby="chat-heading" class="app">
   <h2 id="chat-heading">Chat</h2>
-  <ol class="log" role="log" aria-live="polite" aria-label="Chat messages" data-testid="chat-log">
+  <ol class="log" aria-live="polite" aria-label="Chat messages" data-testid="chat-log">
     {#each view.chat as line (line.id)}
       <li class="msg" class:mine={line.mine} data-testid="chat-line">
         <span class="from">{line.from}</span>
@@ -36,12 +36,21 @@
         {/if}
       </li>
     {:else}
-      <li class="muted">No messages yet. Messages you send reach every connected device, and devices that were away catch up when they reconnect.</li>
+      <li class="muted">
+        No messages yet. Messages you send reach every connected device, and devices that were away
+        catch up when they reconnect.
+      </li>
     {/each}
   </ol>
   <form onsubmit={send} class="composer">
     <label class="sr-only" for="chat-input">Message</label>
-    <input id="chat-input" data-testid="chat-input" bind:value={text} autocomplete="off" placeholder="Write a message" />
+    <input
+      id="chat-input"
+      data-testid="chat-input"
+      bind:value={text}
+      autocomplete="off"
+      placeholder="Write a message"
+    />
     <button type="submit" data-testid="chat-send">Send</button>
   </form>
 </section>

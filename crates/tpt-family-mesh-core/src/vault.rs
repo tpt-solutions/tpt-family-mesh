@@ -4,11 +4,15 @@
 //! - Key: Argon2id(passphrase, per-vault random salt) -> 256-bit key.
 //! - Cipher: XChaCha20-Poly1305 with a fresh random 192-bit nonce per message.
 //! - Sealed format: `nonce (24 bytes) || ciphertext || tag (16 bytes)`.
+//! - Associated data (AAD) is authenticated but not stored. An entry sealed
+//!   with one AAD does not open under another, so an entry cannot be moved to
+//!   a different id without detection. The AAD rule is in docs/protocol.md
+//!   section 9.
 //!
 //! The key is zeroed on drop. It is never written anywhere by this module.
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use zeroize::Zeroize;
 
@@ -85,30 +89,56 @@ pub fn derive_key(passphrase: &[u8], salt: &[u8; SALT_LEN]) -> Result<VaultKey, 
     Ok(VaultKey(out))
 }
 
-/// Encrypt one message under a fresh random nonce.
-pub fn seal(key: &VaultKey, plaintext: &[u8]) -> Result<Vec<u8>, VaultError> {
-    let cipher = XChaCha20Poly1305::new((&key.0).into());
-    let mut nonce = [0u8; NONCE_LEN];
-    getrandom::getrandom(&mut nonce).map_err(|_| VaultError::Random)?;
-    let ciphertext = cipher
-        .encrypt(XNonce::from_slice(&nonce), plaintext)
-        .map_err(|_| VaultError::Decrypt)?;
-    let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&ciphertext);
-    Ok(out)
+impl VaultKey {
+    /// Encrypt one message under a fresh random nonce, binding `aad` to it.
+    /// Opening requires the same `aad`.
+    pub fn seal_with_aad(&self, plaintext: &[u8], aad: &[u8]) -> Result<Vec<u8>, VaultError> {
+        let cipher = XChaCha20Poly1305::new((&self.0).into());
+        let mut nonce = [0u8; NONCE_LEN];
+        getrandom::getrandom(&mut nonce).map_err(|_| VaultError::Random)?;
+        let ciphertext = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
+            .map_err(|_| VaultError::Decrypt)?;
+        let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&ciphertext);
+        Ok(out)
+    }
+
+    /// Decrypt and authenticate one sealed message. `aad` must match the value
+    /// given to `seal_with_aad`, or the open fails.
+    pub fn open_with_aad(&self, sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>, VaultError> {
+        if sealed.len() < NONCE_LEN + TAG_LEN {
+            return Err(VaultError::Truncated);
+        }
+        let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
+        let cipher = XChaCha20Poly1305::new((&self.0).into());
+        cipher
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad,
+                },
+            )
+            .map_err(|_| VaultError::Decrypt)
+    }
 }
 
-/// Decrypt and authenticate one sealed message.
+/// Encrypt one message with empty AAD. Same as `seal_with_aad(plaintext, &[])`.
+pub fn seal(key: &VaultKey, plaintext: &[u8]) -> Result<Vec<u8>, VaultError> {
+    key.seal_with_aad(plaintext, &[])
+}
+
+/// Decrypt one message sealed with empty AAD. Same as `open_with_aad(sealed, &[])`.
 pub fn open(key: &VaultKey, sealed: &[u8]) -> Result<Vec<u8>, VaultError> {
-    if sealed.len() < NONCE_LEN + TAG_LEN {
-        return Err(VaultError::Truncated);
-    }
-    let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
-    let cipher = XChaCha20Poly1305::new((&key.0).into());
-    cipher
-        .decrypt(XNonce::from_slice(nonce), ciphertext)
-        .map_err(|_| VaultError::Decrypt)
+    key.open_with_aad(sealed, &[])
 }
 
 #[cfg(test)]
@@ -194,5 +224,53 @@ mod tests {
     #[test]
     fn fresh_salts_differ() {
         assert_ne!(new_salt().unwrap(), new_salt().unwrap());
+    }
+
+    #[test]
+    fn aad_round_trip() {
+        let k = key("pw", &[8u8; SALT_LEN]);
+        let sealed = k.seal_with_aad(b"wifi password", b"entry-1").unwrap();
+        assert_eq!(
+            k.open_with_aad(&sealed, b"entry-1").unwrap(),
+            b"wifi password"
+        );
+        // Layout is unchanged: nonce || ciphertext || tag, AAD not stored.
+        assert_eq!(sealed.len(), NONCE_LEN + b"wifi password".len() + TAG_LEN);
+    }
+
+    #[test]
+    fn wrong_aad_fails() {
+        let k = key("pw", &[8u8; SALT_LEN]);
+        let sealed = k.seal_with_aad(b"secret", b"entry-1").unwrap();
+        assert_eq!(
+            k.open_with_aad(&sealed, b"entry-2"),
+            Err(VaultError::Decrypt)
+        );
+        assert_eq!(k.open_with_aad(&sealed, b""), Err(VaultError::Decrypt));
+    }
+
+    #[test]
+    fn empty_aad_matches_seal_and_open() {
+        let k = key("pw", &[8u8; SALT_LEN]);
+        // seal/open are the empty-AAD case, so the two interoperate.
+        let via_seal = seal(&k, b"same bytes").unwrap();
+        assert_eq!(k.open_with_aad(&via_seal, &[]).unwrap(), b"same bytes");
+        let via_aad = k.seal_with_aad(b"same bytes", &[]).unwrap();
+        assert_eq!(open(&k, &via_aad).unwrap(), b"same bytes");
+        // An entry sealed with an AAD does not open with the no-AAD open.
+        let bound = k.seal_with_aad(b"bound", b"id").unwrap();
+        assert_eq!(open(&k, &bound), Err(VaultError::Decrypt));
+    }
+
+    #[test]
+    fn tampered_ciphertext_fails_with_aad() {
+        let k = key("pw", &[8u8; SALT_LEN]);
+        let mut sealed = k.seal_with_aad(b"payload bytes", b"entry-1").unwrap();
+        let mid = NONCE_LEN + 2;
+        sealed[mid] ^= 0x80;
+        assert_eq!(
+            k.open_with_aad(&sealed, b"entry-1"),
+            Err(VaultError::Decrypt)
+        );
     }
 }

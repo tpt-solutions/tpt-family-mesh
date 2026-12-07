@@ -24,7 +24,7 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Message, Role, WebSocketConfig};
 use tokio_tungstenite::WebSocketStream;
 
-use crate::auth::Authenticator;
+use crate::auth::{encode_hex, new_nonce, Authenticator};
 use crate::protocol::{
     encode_server, parse_client, ClientMsg, ProtocolError, ServerMsg, MAX_MESSAGE_BYTES,
 };
@@ -178,7 +178,26 @@ pub async fn run_session<S>(
 {
     let (mut sink, mut stream) = ws.split();
 
-    // The first message must be a valid register, within the timeout.
+    // Challenge first, before reading anything. The nonce is fresh for this
+    // connection, is used only for this connection's register, and is then
+    // discarded. A token captured on another connection cannot match it.
+    let Ok(nonce) = new_nonce() else {
+        tracing::error!("no random bytes for a registration challenge");
+        return;
+    };
+    let challenge = ServerMsg::Challenge {
+        nonce: encode_hex(&nonce),
+    };
+    if sink
+        .send(Message::Text(encode_server(&challenge).into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    // The first message must be a valid register, within the timeout. The
+    // timeout starts after the challenge is sent.
     let first = match tokio::time::timeout(REGISTER_TIMEOUT, next_text(&mut stream)).await {
         Ok(Some(text)) => text,
         _ => return,
@@ -186,7 +205,7 @@ pub async fn run_session<S>(
     let peer_id = match parse_client(&first) {
         Ok(ClientMsg::Register { peer_id, token }) => {
             let authorized = match &st.auth {
-                Some(auth) => auth.verify(&peer_id, &token),
+                Some(auth) => auth.verify(&peer_id, &nonce, &token),
                 None => true,
             };
             if !authorized {

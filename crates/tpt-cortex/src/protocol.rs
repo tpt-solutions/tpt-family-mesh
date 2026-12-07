@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Hub Mode signaling messages (spec section 7.1). JSON over WebSocket.
 //!
+//! Server to client, first of all:
+//! - `{"type":"challenge","nonce":"<64 lowercase hex>"}` (sent before anything is read)
+//!
 //! Client to server:
-//! - `{"type":"register","peer_id":"alice","token":"<hex>"}` (must be first)
+//! - `{"type":"register","peer_id":"alice","token":"<hex>"}` (must be first; see auth.rs)
 //! - `{"type":"signal","to":"bob","payload":{...}}` (SDP or ICE, opaque to the server)
 //!
-//! Server to client:
+//! Server to client, after the challenge:
 //! - `{"type":"registered","peer_id":"alice","peers":["bob"]}`
 //! - `{"type":"peers","peers":["alice","bob"]}` (sent whenever the list changes)
 //! - `{"type":"signal","from":"alice","payload":{...}}` (the server sets `from`)
@@ -30,6 +33,7 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
+    Challenge { nonce: String },
     Registered { peer_id: String, peers: Vec<String> },
     Peers { peers: Vec<String> },
     Signal { from: String, payload: Value },

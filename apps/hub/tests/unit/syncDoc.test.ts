@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Two Yjs documents exchanging SyncMsg payloads, the way two devices do.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SYNC_STATE_VECTOR, SYNC_UPDATE } from '../../src/lib/channels';
 import { SyncedDoc, withTag } from '../../src/lib/syncDoc';
 
@@ -60,5 +60,50 @@ describe('SyncedDoc', () => {
   it('rejects unknown sync tags', () => {
     const { b } = pair();
     expect(() => b.receive(new Uint8Array([9, 1, 2]))).toThrow(/unknown sync tag/);
+  });
+});
+
+// The real per-channel windows from spec 8, checked to the millisecond.
+describe('SyncedDoc batching windows (fake clock)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['lists', 50],
+    ['calendar', 500],
+  ])('%s holds an edit for exactly its window', (_name, windowMs) => {
+    vi.useFakeTimers();
+    const out: Uint8Array[] = [];
+    const doc = new SyncedDoc(1, windowMs, (p) => out.push(p));
+    doc.transact((d) => d.getArray<string>('x').push(['edit']));
+
+    vi.advanceTimersByTime(windowMs - 1);
+    expect(out).toHaveLength(0);
+
+    vi.advanceTimersByTime(1);
+    expect(out).toHaveLength(1);
+  });
+
+  it('edits made during one window leave as a single update', () => {
+    vi.useFakeTimers();
+    const out: Uint8Array[] = [];
+    const doc = new SyncedDoc(1, 50, (p) => out.push(p));
+    doc.transact((d) => d.getArray<number>('x').push([1]));
+    vi.advanceTimersByTime(30);
+    doc.transact((d) => d.getArray<number>('x').push([2]));
+    vi.advanceTimersByTime(19);
+    expect(out).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(out).toHaveLength(1);
+  });
+
+  it('chat (window 0) sends on the next timer tick, not later', () => {
+    vi.useFakeTimers();
+    const out: Uint8Array[] = [];
+    const doc = new SyncedDoc(1, 0, (p) => out.push(p));
+    doc.transact((d) => d.getArray<string>('x').push(['hi']));
+    vi.advanceTimersByTime(0);
+    expect(out).toHaveLength(1);
   });
 });

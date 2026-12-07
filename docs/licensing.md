@@ -9,7 +9,7 @@ SPDX identifier for source files: `MIT OR Apache-2.0`.
 | --- | --- |
 | Allowed | MIT, BSD-3-Clause, Zlib, ISC, Unlicense |
 | Dual-licensed (`X OR Apache-2.0`, `MIT OR Apache-2.0`) | Allowed only when the MIT clause is the one used. Each needs a reviewed entry in `deny.toml` `[licenses.exceptions]` |
-| Denied | Apache-2.0 alone, GPL-3.0, AGPL-3.0, MPL-2.0, anything not listed above |
+| Denied | Apache-2.0 alone, GPL-3.0, AGPL-3.0, MPL-2.0, anything not listed above (shipped code only; see the dev-only exemption below) |
 
 Cargo cannot select a license clause for a dependency. The MIT choice for dual
 crates is therefore a review obligation, recorded in the exceptions list, and
@@ -98,3 +98,21 @@ is the one selected. `unicode-ident` (`Unicode-3.0`) is still the open question.
 
 `base64` 0.22.1 and `flate2` 1.1.11 are MIT OR Apache-2.0 (MIT clause used). `miniz_oxide`
 (via flate2) is MIT OR Zlib OR Apache-2.0 (MIT clause used). `ring` remains absent.
+
+## Dev-only exemption (owner-approved 2026-12-07)
+
+Apache-2.0 and MPL-2.0 are allowed for dev-only tooling that is never shipped
+(decision D8, amendment in spec.txt). Packages covered, as checked in
+`apps/hub/node_modules`:
+
+| Package | Version | License | Use |
+|---|---|---|---|
+| @playwright/test | 1.65.2 | Apache-2.0 | E2E tests |
+| @axe-core/playwright | 4.14.1 | MPL-2.0 | Accessibility audit in E2E |
+| axe-core | 4.14.1 | MPL-2.0 | Pulled in by the axe plugin |
+| lightningcss | 1.33.0 | MPL-2.0 | Build-time CSS tooling (Vite) |
+| aria-query | 5.3.1 | Apache-2.0 | Build-time tooling, transitive (not shipped) |
+| axobject-query | 4.1.0 | Apache-2.0 | Build-time tooling, transitive (not shipped) |
+
+Shipped dependencies (the PWA bundle, the wasm and the cortex binary) still follow
+the strict list above. `zxcvbn` (MIT, shipped, passphrase strength) is on that list.

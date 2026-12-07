@@ -2,6 +2,13 @@ Design Specification: tpt-family-mesh v0.2 (Multi-App Ecosystem)
 Author: TPT Solutions
 Date: November 27, 2026
 License Constraint: STRICTLY MIT, BSD-3, Zlib, or ISC for all inbound dependencies. Dual-licensed crates (MIT OR Apache-2.0) must be explicitly resolved to their MIT license clause via Cargo configuration. Zero Apache-2.0 inbound dependencies permitted. Outbound release remains standard Rust dual-license (MIT OR Apache-2.0).
+
+AMENDMENT (2026-12-07, owner-approved, see docs/decisions.md D8): dev-only tooling
+that is never shipped may use Apache-2.0 or MPL-2.0 licenses. This covers Playwright
+(Apache-2.0), @axe-core/playwright and axe-core (MPL-2.0), build-time lightningcss
+(MPL-2.0), and aria-query and axobject-query (Apache-2.0). The shipped dependency
+rules above are unchanged. The build must not include any of these packages in
+shipped output.
 1. Vision & Core Principles (Updated)
 Multi-App Multiplexing: A single mesh connection must serve all five micro-apps (tpt-chat, tpt-lists, tpt-calendar, tpt-album, tpt-vault) simultaneously without head-of-line blocking.
 Application-Layer E2EE: The transport layer (Noise XX) provides peer authentication, but the tpt-vault requires an additional encryption layer derived from a shared family passphrase, ensuring even the mesh peers cannot read vault data without the passphrase.

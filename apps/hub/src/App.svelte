@@ -70,12 +70,20 @@
       <p class="code"><code>{a.remoteHex}</code></p>
       {#if a.changedFrom}
         <p class="warn" role="alert" data-testid="key-changed">
-          This name was used before with a different key. Approve only if you expected a new device or reinstall.
+          This name was used before with a different key. Approve only if you expected a new device
+          or reinstall.
         </p>
       {/if}
       <div class="actions">
-        <button type="button" data-testid="approve" onclick={() => mesh.approve(a.linkId)}>Approve</button>
-        <button type="button" class="danger" data-testid="reject" onclick={() => mesh.reject(a.linkId)}>Reject</button>
+        <button type="button" data-testid="approve" onclick={() => mesh.approve(a.linkId)}
+          >Approve</button
+        >
+        <button
+          type="button"
+          class="danger"
+          data-testid="reject"
+          onclick={() => mesh.reject(a.linkId)}>Reject</button
+        >
       </div>
     </section>
   {/each}
@@ -102,7 +110,8 @@
             data-testid={`tab-${t.id}`}
             aria-current={tab === t.id ? 'page' : undefined}
             class:active={tab === t.id}
-            onclick={() => (tab = t.id)}>{t.label}</button>
+            onclick={() => (tab = t.id)}>{t.label}</button
+          >
         </li>
       {/each}
     </ul>

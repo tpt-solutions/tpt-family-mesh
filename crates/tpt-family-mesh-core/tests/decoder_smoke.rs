@@ -28,10 +28,19 @@ impl Rng {
 
 const ITERATIONS: usize = 20_000;
 
+/// Multiplies every iteration count. `TPT_FUZZ_SCALE=50 cargo test` runs a long soak.
+fn scale() -> usize {
+    std::env::var("TPT_FUZZ_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&s: &usize| s >= 1)
+        .unwrap_or(1)
+}
+
 #[test]
 fn random_bytes_never_panic_frame_and_blob_decoders() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-    for _ in 0..ITERATIONS {
+    for _ in 0..scale() * ITERATIONS {
         let input = rng.bytes(200);
         let _ = decode(&input);
         let _ = demux(&input);
@@ -44,7 +53,7 @@ fn random_bytes_never_panic_frame_and_blob_decoders() {
 #[test]
 fn random_text_never_panics_magic_link_decoder() {
     let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-    for _ in 0..ITERATIONS {
+    for _ in 0..scale() * ITERATIONS {
         let bytes = rng.bytes(120);
         let text: String = bytes.iter().map(|b| char::from(b'!' + (b % 90))).collect();
         let _ = magic_link::decode_payload(&text);
@@ -64,7 +73,7 @@ fn mutated_valid_inputs_never_panic() {
     .encode()
     .unwrap();
     for base in [valid_chunk, valid_frame, valid_req] {
-        for _ in 0..ITERATIONS / 3 {
+        for _ in 0..scale() * ITERATIONS / 3 {
             let mut m = base.clone();
             let flips = 1 + (rng.next() as usize) % 4;
             for _ in 0..flips {
@@ -142,7 +151,7 @@ fn length_field_corruption_never_panics_or_overallocates() {
     }
     .encode()
     .unwrap();
-    for _ in 0..MUTATION_ITERATIONS {
+    for _ in 0..scale() * MUTATION_ITERATIONS {
         let mut c = chunk.clone();
         let off = 16 + (rng.next() as usize) % 8; // index or count word
         c[off] = rng.next() as u8;
@@ -168,7 +177,7 @@ fn mutated_frames_never_panic_and_stay_in_limits() {
         encode(0, 1, &presence::encode_heartbeat(5)).unwrap(),
     ];
     for base in &bases {
-        for _ in 0..MUTATION_ITERATIONS / bases.len() {
+        for _ in 0..scale() * MUTATION_ITERATIONS / bases.len() {
             let m = mutate(&mut rng, base);
             if let Ok(f) = decode(&m) {
                 assert!(f.payload.len() <= MAX_PAYLOAD);
@@ -195,7 +204,7 @@ fn mutated_frames_through_receiver_never_panic() {
 fn mutated_presence_messages_never_panic() {
     let mut rng = Rng(0x0BAD_C0DE_0000_0003);
     let base = presence::encode_heartbeat(0xDEAD_BEEF);
-    for _ in 0..MUTATION_ITERATIONS {
+    for _ in 0..scale() * MUTATION_ITERATIONS {
         let m = mutate(&mut rng, &base);
         if let Ok(seq) = presence::decode_heartbeat(&m) {
             // A valid heartbeat must be exactly the 5-byte form.
@@ -214,7 +223,7 @@ fn mutated_blob_receiver_never_panics() {
     let chunks = chunk_blob([4; 16], &data).unwrap();
     let first = parse_chunk(&chunks[0]).unwrap();
     let mut rx = BlobReceiver::new(&first, 0).unwrap();
-    for _ in 0..MUTATION_ITERATIONS / 3 {
+    for _ in 0..scale() * MUTATION_ITERATIONS / 3 {
         let idx = (rng.next() as usize) % chunks.len();
         let m = mutate(&mut rng, &chunks[idx]);
         if let Ok(c) = parse_chunk(&m) {
@@ -230,11 +239,11 @@ fn mutated_magic_links_return_err_or_valid_sdp() {
     let sdp = "v=0\r\no=- 1 1 IN IP4 192.168.1.5\r\ns=-\r\nt=0 0\r\n\
                a=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n\
                c=IN IP4 192.168.1.5\r\na=candidate:1 1 udp 2122260223 192.168.1.5 9 typ host\r\n";
-    let link = magic_link::encode("http://192.168.1.5:8787/", magic_link::SdpKind::Offer, sdp)
-        .unwrap();
+    let link =
+        magic_link::encode("http://192.168.1.5:8787/", magic_link::SdpKind::Offer, sdp).unwrap();
     let payload = link.split_once("#join=").unwrap().1.to_string();
     let bytes = payload.as_bytes().to_vec();
-    for _ in 0..MUTATION_ITERATIONS {
+    for _ in 0..scale() * MUTATION_ITERATIONS {
         let m = mutate(&mut rng, &bytes);
         // Base64url only; keep the mutation printable so it reaches the decoder.
         let text: String = m.iter().map(|b| char::from(b'-' + (b % 75))).collect();
@@ -253,7 +262,7 @@ fn mutated_magic_links_return_err_or_valid_sdp() {
 fn mutated_sdp_is_accepted_only_when_well_formed() {
     let mut rng = Rng(0x7777_1111_2222_3333);
     let base = "v=0\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
-    for _ in 0..MUTATION_ITERATIONS {
+    for _ in 0..scale() * MUTATION_ITERATIONS {
         let m = mutate(&mut rng, base.as_bytes());
         let text = String::from_utf8_lossy(&m).into_owned();
         if magic_link::validate_sdp(&text).is_ok() {

@@ -49,7 +49,8 @@
       <textarea rows="2" bind:value={draft.notes}></textarea>
     </label>
     <div class="actions wide">
-      <button type="submit" data-testid="event-save">{draft.id ? 'Save event' : 'Add event'}</button>
+      <button type="submit" data-testid="event-save">{draft.id ? 'Save event' : 'Add event'}</button
+      >
       {#if draft.id}
         <button type="button" onclick={() => (draft = blank())}>Cancel edit</button>
       {/if}
@@ -69,7 +70,9 @@
         </div>
         <div class="actions">
           <button type="button" onclick={() => edit(ev)}>Edit</button>
-          <button type="button" class="danger" onclick={() => mesh.removeEvent(ev.id)}>Delete</button>
+          <button type="button" class="danger" onclick={() => mesh.removeEvent(ev.id)}
+            >Delete</button
+          >
         </div>
       </li>
     {:else}

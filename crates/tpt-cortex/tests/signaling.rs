@@ -5,14 +5,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
+use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
+use sha2::Sha256;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
-use tpt_cortex::auth::Authenticator;
+use tpt_cortex::auth::{decode_hex, Authenticator, Nonce, NONCE_LEN};
 use tpt_cortex::registry::Registry;
-use tokio::sync::Semaphore;
 use tpt_cortex::server::{serve, AppState, MAX_PRE_AUTH_CONNECTIONS};
 
 const KEY: [u8; 32] = [7; 32];
@@ -44,8 +46,18 @@ async fn start_with_pre_auth(
     addr
 }
 
-fn token(peer: &str) -> String {
-    Authenticator::new(KEY.to_vec()).unwrap().token_for(peer)
+/// The token a peer must present for `peer` on a connection given `nonce`.
+fn token(peer: &str, nonce: &Nonce) -> String {
+    Authenticator::new(KEY.to_vec())
+        .unwrap()
+        .token_for(peer, nonce)
+}
+
+/// The retired scheme, HMAC(key, peer_id) with no nonce. The server must refuse it.
+fn legacy_token(peer: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(&KEY).unwrap();
+    mac.update(peer.as_bytes());
+    tpt_cortex::auth::encode_hex(&mac.finalize().into_bytes())
 }
 
 async fn connect(addr: std::net::SocketAddr) -> Ws {
@@ -70,11 +82,22 @@ async fn recv(ws: &mut Ws) -> Value {
     }
 }
 
+/// Read the challenge that the server sends first, and return its nonce.
+async fn challenge(ws: &mut Ws) -> Nonce {
+    let msg = recv(ws).await;
+    assert_eq!(msg["type"], "challenge", "{msg}");
+    let hex = msg["nonce"].as_str().expect("nonce is a string");
+    assert_eq!(hex.len(), NONCE_LEN * 2, "{hex}");
+    let bytes = decode_hex(hex).expect("nonce is hex");
+    bytes.try_into().expect("nonce is 32 bytes")
+}
+
 async fn register(addr: std::net::SocketAddr, peer: &str) -> Ws {
     let mut ws = connect(addr).await;
+    let nonce = challenge(&mut ws).await;
     send(
         &mut ws,
-        json!({"type":"register","peer_id":peer,"token":token(peer)}),
+        json!({"type":"register","peer_id":peer,"token":token(peer, &nonce)}),
     )
     .await;
     let reply = recv(&mut ws).await;
@@ -125,9 +148,104 @@ async fn two_peers_see_each_other_and_relay_signals() {
 }
 
 #[tokio::test]
+async fn client_receives_challenge_first() {
+    let addr = start(50, None).await;
+    let mut ws = connect(addr).await;
+    // Nothing has been sent, so the first frame must already be the challenge.
+    let msg = recv(&mut ws).await;
+    assert_eq!(msg["type"], "challenge", "{msg}");
+    let nonce = msg["nonce"].as_str().unwrap();
+    assert_eq!(nonce.len(), 64);
+    assert!(nonce
+        .bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+}
+
+#[tokio::test]
+async fn valid_token_for_the_challenge_registers() {
+    let addr = start(50, None).await;
+    let mut ws = connect(addr).await;
+    let nonce = challenge(&mut ws).await;
+    send(
+        &mut ws,
+        json!({"type":"register","peer_id":"alice","token":token("alice", &nonce)}),
+    )
+    .await;
+    let reply = recv(&mut ws).await;
+    assert_eq!(reply["type"], "registered", "{reply}");
+}
+
+#[tokio::test]
+async fn token_replayed_on_a_new_connection_is_refused() {
+    let addr = start(50, None).await;
+    let mut first = connect(addr).await;
+    let nonce = challenge(&mut first).await;
+    let captured = token("alice", &nonce);
+    drop(first);
+
+    // A new connection gets a new nonce, so the captured token no longer fits.
+    let mut second = connect(addr).await;
+    let _fresh = challenge(&mut second).await;
+    send(
+        &mut second,
+        json!({"type":"register","peer_id":"alice","token":captured}),
+    )
+    .await;
+    assert_eq!(
+        recv(&mut second).await,
+        json!({"type":"error","message":"authentication failed"})
+    );
+}
+
+#[tokio::test]
+async fn peer_id_only_token_is_refused() {
+    let addr = start(50, None).await;
+    let mut ws = connect(addr).await;
+    let _nonce = challenge(&mut ws).await;
+    send(
+        &mut ws,
+        json!({"type":"register","peer_id":"alice","token":legacy_token("alice")}),
+    )
+    .await;
+    assert_eq!(
+        recv(&mut ws).await,
+        json!({"type":"error","message":"authentication failed"})
+    );
+}
+
+#[tokio::test]
+async fn token_for_a_different_nonce_is_refused() {
+    let addr = start(50, None).await;
+    let mut ws = connect(addr).await;
+    let mut nonce = challenge(&mut ws).await;
+    // Same connection, but the token was computed over a nonce one bit away.
+    nonce[0] ^= 0x01;
+    send(
+        &mut ws,
+        json!({"type":"register","peer_id":"alice","token":token("alice", &nonce)}),
+    )
+    .await;
+    assert_eq!(
+        recv(&mut ws).await,
+        json!({"type":"error","message":"authentication failed"})
+    );
+}
+
+#[tokio::test]
+async fn each_connection_gets_a_different_nonce() {
+    let addr = start(50, None).await;
+    let mut a = connect(addr).await;
+    let mut b = connect(addr).await;
+    let na = challenge(&mut a).await;
+    let nb = challenge(&mut b).await;
+    assert_ne!(na, nb);
+}
+
+#[tokio::test]
 async fn wrong_token_is_refused() {
     let addr = start(50, None).await;
     let mut ws = connect(addr).await;
+    let _nonce = challenge(&mut ws).await;
     send(
         &mut ws,
         json!({"type":"register","peer_id":"mallory","token":"00"}),
@@ -144,10 +262,11 @@ async fn wrong_token_is_refused() {
 async fn token_for_another_peer_is_refused() {
     let addr = start(50, None).await;
     let mut ws = connect(addr).await;
+    let nonce = challenge(&mut ws).await;
     // Alice's token presented as Bob's id.
     send(
         &mut ws,
-        json!({"type":"register","peer_id":"bob","token":token("alice")}),
+        json!({"type":"register","peer_id":"bob","token":token("alice", &nonce)}),
     )
     .await;
     assert_eq!(recv(&mut ws).await["type"], "error");
@@ -157,6 +276,7 @@ async fn token_for_another_peer_is_refused() {
 async fn signal_before_register_is_refused() {
     let addr = start(50, None).await;
     let mut ws = connect(addr).await;
+    let _nonce = challenge(&mut ws).await;
     send(&mut ws, json!({"type":"signal","to":"bob","payload":{}})).await;
     assert_eq!(
         recv(&mut ws).await,
@@ -173,7 +293,10 @@ async fn reconnecting_device_replaces_its_old_connection() {
     // The old connection is told why, and then closed.
     let told = recv(&mut first).await;
     assert_eq!(told["type"], "error");
-    assert!(told["message"].as_str().unwrap().contains("replaced"), "{told}");
+    assert!(
+        told["message"].as_str().unwrap().contains("replaced"),
+        "{told}"
+    );
 }
 
 #[tokio::test]
@@ -301,9 +424,10 @@ async fn unregistered_websockets_are_capped_with_503() {
     assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
 
     // Registering frees a slot, so a new upgrade is accepted again.
+    let nonce = challenge(&mut a).await;
     send(
         &mut a,
-        json!({"type":"register","peer_id":"capped-a","token":token("capped-a")}),
+        json!({"type":"register","peer_id":"capped-a","token":token("capped-a", &nonce)}),
     )
     .await;
     assert_eq!(recv(&mut a).await["type"], "registered");

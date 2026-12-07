@@ -1,0 +1,7 @@
+dist/
+node_modules/
+src/wasm/
+test-results/
+playwright-report/
+coverage/
+package-lock.json

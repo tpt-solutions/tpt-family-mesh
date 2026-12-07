@@ -49,11 +49,20 @@
 <section aria-labelledby="album-heading" class="app">
   <h2 id="album-heading">Album</h2>
   <p class="muted">
-    Photos are re-encoded before sharing, which removes location and other EXIF data. Limit {Math.round(MAX_PHOTO_BYTES / (1024 * 1024))} MB per photo.
+    Photos are re-encoded before sharing, which removes location and other EXIF data. Limit {Math.round(
+      MAX_PHOTO_BYTES / (1024 * 1024),
+    )} MB per photo.
   </p>
   <label class="import">
     <span>Add photos</span>
-    <input type="file" accept="image/*" multiple onchange={pick} disabled={busy} data-testid="album-input" />
+    <input
+      type="file"
+      accept="image/*"
+      multiple
+      onchange={pick}
+      disabled={busy}
+      data-testid="album-input"
+    />
   </label>
   {#if busy}<p class="muted" role="status">Preparing photos…</p>{/if}
   {#if error}<p class="notice" role="alert">{error}</p>{/if}
@@ -69,9 +78,13 @@
           <span class="state" data-testid="photo-state">{label(full?.state ?? 'none')}</span>
         </div>
         {#if full?.url}
-          <a href={full.url} target="_blank" rel="noopener" data-testid="photo-full">Open full size</a>
+          <a href={full.url} target="_blank" rel="noopener" data-testid="photo-full"
+            >Open full size</a
+          >
         {:else if full?.state === 'none' || full === undefined}
-          <button type="button" onclick={() => fetchFull(photo.id)} data-testid="photo-fetch">Get full size</button>
+          <button type="button" onclick={() => fetchFull(photo.id)} data-testid="photo-fetch"
+            >Get full size</button
+          >
         {/if}
       </li>
     {:else}

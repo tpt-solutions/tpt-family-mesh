@@ -6,7 +6,7 @@
 //! The UI should show its warnings, and should not treat "Strong" as a
 //! guarantee against offline attacks.
 
-use crate::vault::{open, seal, VaultError, VaultKey};
+use crate::vault::{VaultError, VaultKey};
 
 /// Passwords that are common enough to reject outright.
 const COMMON: &[&str] = &[
@@ -92,20 +92,22 @@ fn is_sequential(chars: &[char]) -> bool {
     chars.windows(2).all(|w| w[1] as i32 - w[0] as i32 == step)
 }
 
-/// Re-encrypt every sealed item from the old key to the new key. The caller
-/// derives the new key from the new passphrase and a new salt. It must write
-/// the results, and the new salt, in one transaction, or the vault is left
-/// half-migrated.
+/// Re-encrypt every sealed item from the old key to the new key. Each item is
+/// bound to its entry id as associated data, as in the vault itself, so the id
+/// is needed to open it and to seal it again. The caller derives the new key
+/// from the new passphrase and a new salt. It must write the results, and the
+/// new salt, in one transaction, or the vault is left half-migrated.
 pub fn reencrypt_all(
     old: &VaultKey,
     new: &VaultKey,
-    sealed_items: &[Vec<u8>],
-) -> Result<Vec<Vec<u8>>, VaultError> {
-    sealed_items
+    items: &[(String, Vec<u8>)],
+) -> Result<Vec<(String, Vec<u8>)>, VaultError> {
+    items
         .iter()
-        .map(|item| {
-            let plaintext = open(old, item)?;
-            seal(new, &plaintext)
+        .map(|(id, sealed)| {
+            let aad = id.as_bytes();
+            let plaintext = old.open_with_aad(sealed, aad)?;
+            Ok((id.clone(), new.seal_with_aad(&plaintext, aad)?))
         })
         .collect()
 }
@@ -152,16 +154,39 @@ mod tests {
         let new_salt = [10u8; SALT_LEN];
         let new = derive_key(b"new passphrase here", &new_salt).unwrap();
 
-        let items: Vec<Vec<u8>> = ["wifi: abc", "bank pin 1234"]
+        let items: Vec<(String, Vec<u8>)> = [("e1", "wifi: abc"), ("e2", "bank pin 1234")]
             .iter()
-            .map(|s| seal(&old, s.as_bytes()).unwrap())
+            .map(|(id, s)| {
+                (
+                    id.to_string(),
+                    old.seal_with_aad(s.as_bytes(), id.as_bytes()).unwrap(),
+                )
+            })
             .collect();
         let moved = reencrypt_all(&old, &new, &items).unwrap();
+        assert_eq!(moved[0].0, "e1");
+        assert_eq!(moved[1].0, "e2");
 
-        // Old key no longer opens the new ciphertext. New key does.
-        assert!(open(&old, &moved[0]).is_err());
-        assert_eq!(open(&new, &moved[0]).unwrap(), b"wifi: abc");
-        assert_eq!(open(&new, &moved[1]).unwrap(), b"bank pin 1234");
+        // Old key no longer opens the new ciphertext. New key does, with the same id.
+        assert!(old.open_with_aad(&moved[0].1, b"e1").is_err());
+        assert_eq!(new.open_with_aad(&moved[0].1, b"e1").unwrap(), b"wifi: abc");
+        assert_eq!(
+            new.open_with_aad(&moved[1].1, b"e2").unwrap(),
+            b"bank pin 1234"
+        );
+    }
+
+    #[test]
+    fn reencrypt_refuses_an_item_moved_to_another_id() {
+        let salt = [4u8; SALT_LEN];
+        let old = derive_key(b"old passphrase here", &salt).unwrap();
+        let new = derive_key(b"new passphrase here", &salt).unwrap();
+        // The ciphertext was sealed for "e1" but is presented under "e2".
+        let items = vec![(
+            "e2".to_string(),
+            old.seal_with_aad(b"secret", b"e1").unwrap(),
+        )];
+        assert!(reencrypt_all(&old, &new, &items).is_err());
     }
 
     #[test]
@@ -169,7 +194,10 @@ mod tests {
         let salt = [1u8; SALT_LEN];
         let old = derive_key(b"a", &salt).unwrap();
         let new = derive_key(b"b", &salt).unwrap();
-        let items = vec![seal(&old, b"ok").unwrap(), vec![0u8; 40]];
+        let items = vec![
+            ("e1".to_string(), old.seal_with_aad(b"ok", b"e1").unwrap()),
+            ("e2".to_string(), vec![0u8; 40]),
+        ];
         assert!(reencrypt_all(&old, &new, &items).is_err());
     }
 }

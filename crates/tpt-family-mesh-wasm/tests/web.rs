@@ -51,7 +51,9 @@ fn chat_and_lists_flow_under_blob_saturation_in_browser() {
         if step % 5 == 0 {
             let s = seq[1];
             seq[1] += 1;
-            sched.enqueue(1, &encoded(1, s, format!("chat {step}").as_bytes())).unwrap();
+            sched
+                .enqueue(1, &encoded(1, s, format!("chat {step}").as_bytes()))
+                .unwrap();
             expected_chat.push(s);
             chat_enqueued_at.insert(s, sent);
         }
